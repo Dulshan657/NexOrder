@@ -20,6 +20,8 @@
     { "id": "A12", "check": "Releasing a batch is Admin-only, needs a reason, writes an audit_events row and puts its orders back in the queue.", "manual": "dev walk as Admin and as Manager (Manager sees no Release)" },
     { "id": "A13", "check": "The new tables are locked: there are no client write grants, and writes go only through the accounting-export function.", "manual": "npm run check:grants:dev clean, with the tables added to config/lockedTables.mjs" },
     { "id": "A14", "check": "The product form edits the tax code through mutate-product; migration sets every existing product to 'GST'.", "manual": "dev walk: mark one product GST Free, export an order containing it" },
+    { "id": "A16", "check": "A cutover date (app_settings.accounting_export_since, revision 2026-11-17, owner) keeps every order dispatched before it out of the export: isExportEligible refuses an order whose dispatch date in Sydney (its order date when no dispatch is recorded) is earlier than the cutover. Blank means no limit." },
+    { "id": "A17", "check": "The database enforces the cutover too: acct_export_pending_ids omits, and acct_export_claim refuses (BEFORE_CUTOVER), an order dispatched before it. Only an Admin can set it, on the Accounting Export screen through mutate-app-settings; a Manager sees it read-only.", "manual": "migration 00149 rehearsed rolled back on dev, then applied; dev walk as Admin and Manager" },
     { "id": "A15", "check": "Merged and deployed to dev; /version.json shows the merge sha; owner walks the queue end to end on nexorder.vercel.app.", "manual": "deploy:dev verification + owner walk" }
   ],
   "failFirst": [
@@ -33,6 +35,7 @@
     { "file": "__tests__/accountingExport/eligibility.test.ts", "test": "isExportEligible > only dispatched or delivered, picked, unbatched orders", "proves": ["A6"] },
     { "file": "__tests__/accountingExport/eligibility.test.ts", "test": "isExportEligible > never a QuickBooks-imported order", "proves": ["A7"] },
     { "file": "__tests__/accountingExport/eligibility.test.ts", "test": "exportFingerprint > changes on qty, price, tax code or cancellation only", "proves": ["A8"] },
+    { "file": "__tests__/accountingExport/eligibility.test.ts", "test": "isExportEligible > honours the cutover date in Sydney time", "proves": ["A16"] },
     { "file": "__tests__/adminTabUrl.test.ts", "test": "roleCanOpenTab > AccountingExport opens for Admin and Manager only", "proves": ["A9"] }
   ],
   "allow": []
@@ -60,7 +63,10 @@ Owner decisions (interview 2026-11-17):
   never pick, and neither did 178 of dev's delivered demo orders);
 - prices ex-GST, with a new per-product tax code that defaults to `GST`;
 - Admin and Manager export, and only an Admin may release a batch;
-- an order changed after export gets a warning only.
+- an order changed after export gets a warning only;
+- (revision, same day, after review) an Admin-set **cutover date**: orders
+  dispatched before it are never offered, so a tenant's first export cannot
+  re-bill the history it already invoiced by hand.
 
 ## Approach
 
@@ -104,6 +110,13 @@ Owner decisions (interview 2026-11-17):
   - the `cancel-order` pattern for an Admin-only action with a mandatory reason.
 - Deploy order per CLAUDE.md: the function first, then the frontend, then the lockdown.
   Rehearse on dev only.
+
+**Cutover (revision).** Migration `00149` adds
+`app_settings.accounting_export_since DATE` (NULL = no limit) and redefines
+`acct_export_pending_ids` and `acct_export_claim`, signatures unchanged, to skip or
+refuse an order whose Sydney dispatch date is earlier. `00148` is applied, so it is
+not edited. The dispatch date is read from `status_history` exactly as
+`dispatchedAtFromHistory` reads it, falling back to `order_date`.
 
 ## Out of scope
 
