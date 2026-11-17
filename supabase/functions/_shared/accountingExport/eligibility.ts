@@ -4,6 +4,7 @@
 // claim transaction (acct_export_claim) re-asserts the same rules under a row
 // lock, because a read here can be stale by the time the batch is written.
 
+import { billedQuantity } from './buildRows.ts'
 import { toCents } from './money.ts'
 import type { ExportOrderInput } from './types.ts'
 
@@ -21,11 +22,11 @@ export function isExportEligible(order: ExportOrderInput, ctx: EligibilityContex
   // Imported FROM QuickBooks (NX-0026/0029): it is already in the accounting
   // system, and exporting it would bill the customer a second time.
   if (order.qbInvoiceNumber !== null && order.qbInvoiceNumber !== '') return false
-  return order.lines.some((line) => line.pickedQty > 0)
+  return order.lines.some((line) => billedQuantity(order, line) > 0)
 }
 
 /**
- * A short, stable signature of what an exported order BILLS: each line's picked
+ * A short, stable signature of what an exported order BILLS: each line's billed
  * quantity, unit price in cents and tax code, plus whether it is cancelled.
  *
  * Stored per order when a batch is created. If the current value differs, the
@@ -36,7 +37,7 @@ export function isExportEligible(order: ExportOrderInput, ctx: EligibilityContex
 export function exportFingerprint(order: ExportOrderInput): string {
   const lines = [...order.lines]
     .sort((a, b) => a.orderItemId - b.orderItemId)
-    .map((l) => `${l.orderItemId}:${l.pickedQty}:${toCents(l.unitPrice)}:${l.taxCode}`)
+    .map((l) => `${l.orderItemId}:${billedQuantity(order, l)}:${toCents(l.unitPrice)}:${l.taxCode}`)
   const canonical = `${order.status === 'cancelled' ? 'X' : 'O'}|${lines.join(';')}`
   return fnv1a(canonical)
 }

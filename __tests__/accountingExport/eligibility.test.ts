@@ -16,9 +16,14 @@ describe('isExportEligible', () => {
     for (const status of ['processing', 'processed', 'picked', 'packed', 'cancelled']) {
       expect(isExportEligible(order({ status }), NOT_BATCHED), status).toBe(false)
     }
-    // Nothing left the building: nothing to bill.
+    // Picked, but nothing left the building: nothing to bill.
     expect(isExportEligible(order({ lines: [line({ pickedQty: 0 })] }), NOT_BATCHED)).toBe(false)
     expect(isExportEligible(order({ lines: [] }), NOT_BATCHED)).toBe(false)
+    // Never picked in NexOrder: it bills what was ordered.
+    expect(
+      isExportEligible(order({ wentThroughPicking: false, lines: [line({ pickedQty: 0 })] }), NOT_BATCHED),
+    ).toBe(true)
+    expect(isExportEligible(order({ wentThroughPicking: false, lines: [] }), NOT_BATCHED)).toBe(false)
     // Already in a batch nobody has released.
     expect(isExportEligible(order(), { inOpenBatch: true })).toBe(false)
   })
@@ -39,6 +44,11 @@ describe('exportFingerprint', () => {
     expect(exportFingerprint(order({ lines: [line({ unitPrice: '12.49' })] }))).not.toBe(base)
     expect(exportFingerprint(order({ lines: [line({ taxCode: 'GST Free' })] }))).not.toBe(base)
     expect(exportFingerprint(order({ status: 'cancelled' }))).not.toBe(base)
+    // A never-picked order bills its ordered quantity, so that is what it signs.
+    const unpicked = order({ wentThroughPicking: false, lines: [line({ pickedQty: 0 })] })
+    expect(exportFingerprint({ ...unpicked, lines: [line({ pickedQty: 0, orderedQty: 6 })] })).not.toBe(
+      exportFingerprint(unpicked),
+    )
 
     // Moving from dispatched to delivered changes nothing billable.
     expect(exportFingerprint(order({ status: 'delivered' }))).toBe(base)

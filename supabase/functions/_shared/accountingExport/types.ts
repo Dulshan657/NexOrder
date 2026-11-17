@@ -41,6 +41,10 @@ export interface ExportOrderInput {
   dispatchedAt: string | null
   /** Set on an order imported FROM QuickBooks (NX-0026/0029). Never exported. */
   qbInvoiceNumber: string | null
+  /** The order has any pick_progress or pick_differences row. When false, it was
+   *  never picked in NexOrder (no warehouse module, or picking skipped) and every
+   *  line bills its ordered quantity. */
+  wentThroughPicking: boolean
   customer: {
     name: string
     abn: string | null

@@ -23,6 +23,24 @@ describe('buildExportRows', () => {
     expect(rows.map((r) => r.sku)).toEqual(['A'])
   })
 
+  it('bills the ordered quantity on an order never picked', () => {
+    // No warehouse module, or picking skipped: NexOrder holds no pick record, so
+    // the ordered quantity is the only quantity there is.
+    const rows = buildExportRows([
+      order({
+        wentThroughPicking: false,
+        lines: [
+          line({ orderItemId: 1, sku: 'A', orderedQty: 4, pickedQty: 0 }),
+          line({ orderItemId: 2, sku: 'B', orderedQty: 2, pickedQty: 0, unitPrice: '3.05' }),
+        ],
+      }),
+    ])
+    expect(rows.map((r) => [r.sku, r.quantity, r.lineTotalCents])).toEqual([
+      ['A', 4, 5000],
+      ['B', 2, 610],
+    ])
+  })
+
   it('computes line totals in integer cents', () => {
     // 3 × 1.10 is 3.3000000000000003 in floating point.
     const rows = buildExportRows([order({ lines: [line({ pickedQty: 3, unitPrice: '1.10' })] })])

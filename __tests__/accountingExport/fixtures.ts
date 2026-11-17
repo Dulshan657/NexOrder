@@ -25,6 +25,7 @@ export function order(over: Partial<ExportOrderInput> = {}): ExportOrderInput {
     orderDate: '2026-11-02T23:30:00Z', // 3 Nov in Sydney
     dispatchedAt: '2026-11-04T01:00:00Z',
     qbInvoiceNumber: null,
+    wentThroughPicking: true,
     customer: { name: 'Test Bistro', abn: '12345678901', billingEmail: 'accounts@example.test' },
     lines: [line()],
     ...over,
