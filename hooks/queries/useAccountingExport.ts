@@ -5,6 +5,8 @@ import {
   fetchExportQueue,
   releaseExportBatch,
 } from '@/services/supabase/accountingExportService'
+import { updateSettings } from '@/services/supabase/settingsService'
+import { settingsKeys } from './useSettings'
 
 export const accountingExportKeys = {
   all: ['accounting-export'] as const,
@@ -26,6 +28,19 @@ export function useCreateExportBatch() {
     mutationFn: (orderIds: string[]) => createExportBatch(orderIds),
     // On failure too: a refusal usually means the queue is stale.
     onSettled: () => qc.invalidateQueries({ queryKey: accountingExportKeys.all }),
+  })
+}
+
+/** Set or clear the cutover date (app_settings.accounting_export_since, mig 00149).
+ *  Admin only: mutate-app-settings refuses anyone else. */
+export function useSaveExportCutover() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (since: string | null) => updateSettings({ accounting_export_since: since }),
+    onSuccess: (row) => {
+      qc.setQueryData(settingsKeys.all, row)
+      qc.invalidateQueries({ queryKey: accountingExportKeys.all })
+    },
   })
 }
 

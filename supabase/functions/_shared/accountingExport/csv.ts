@@ -61,6 +61,17 @@ const DATE_FORMAT = new Intl.DateTimeFormat('en-AU', {
   year: 'numeric',
 })
 
+/** YYYY-MM-DD in Sydney time, or null for a missing or unreadable date. Sorts as
+ *  text, which is how the cutover compares it. */
+export function sydneyDay(iso: string | null): string | null {
+  if (!iso) return null
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return null
+  const parts = DATE_FORMAT.formatToParts(date)
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? ''
+  return `${get('year')}-${get('month')}-${get('day')}`
+}
+
 /** DD/MM/YYYY in Sydney time, or '' for a missing or unreadable date. */
 export function formatExportDate(iso: string | null): string {
   if (!iso) return ''

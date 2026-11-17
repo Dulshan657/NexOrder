@@ -47,6 +47,9 @@ const settingsDataSchema = z.object({
   pallet_footprint_width_mm: z.number().int().min(1).max(10000).optional(),
   pallet_base_height_mm: z.number().int().min(0).max(2000).optional(),
   pallet_max_load_height_mm: z.number().int().min(1).max(10000).optional(),
+  // Accounting export cutover (mig 00149, NX-0040): orders dispatched before
+  // this Sydney day are never exported. NULL clears it (no limit).
+  accounting_export_since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
 })
 
 const inputSchema = z.object({

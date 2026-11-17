@@ -238,6 +238,17 @@ async function openBatchOrderIds(admin: SupabaseClient, ids: ReadonlyArray<strin
   return new Set(rows.filter((r) => r.released_at === null).map((r) => r.order_id))
 }
 
+/** The cutover (mig 00149): YYYY-MM-DD, or null for no limit. */
+async function readCutover(admin: SupabaseClient): Promise<string | null> {
+  const { data, error } = await admin
+    .from('app_settings')
+    .select('accounting_export_since')
+    .eq('id', 1)
+    .maybeSingle()
+  if (error) throw new EdgeFunctionError('INTERNAL', `Failed to read the cutover date: ${error.message}`)
+  return ((data as any)?.accounting_export_since as string | null) ?? null
+}
+
 // ── Actions ─────────────────────────────────────────────────────────────────
 
 async function listQueue(admin: SupabaseClient, beforeBatchNumber: number | null) {
@@ -246,10 +257,10 @@ async function listQueue(admin: SupabaseClient, beforeBatchNumber: number | null
   })
   if (pendingError) throw new EdgeFunctionError('INTERNAL', `Failed to list the queue: ${pendingError.message}`)
   const ids = ((pendingIds ?? []) as Array<{ order_id: string }>).map((r) => r.order_id)
-  const pendingOrders = await loadExportOrders(admin, ids)
+  const [pendingOrders, since] = await Promise.all([loadExportOrders(admin, ids), readCutover(admin)])
 
   const pending = pendingOrders
-    .filter((o) => isExportEligible(o, { inOpenBatch: false }))
+    .filter((o) => isExportEligible(o, { inOpenBatch: false, since }))
     .map((o) => {
       const rows = buildExportRows([o])
       return {
@@ -310,6 +321,7 @@ async function listQueue(admin: SupabaseClient, beforeBatchNumber: number | null
   return {
     pending,
     pendingTruncated: ids.length >= PENDING_LIST_LIMIT,
+    since,
     moreBatches,
     batches: batches.map((b) => ({
       id: Number(b.id),
@@ -337,8 +349,8 @@ async function createBatch(admin: SupabaseClient, auth: Auth, rawIds: ReadonlyAr
     throw new EdgeFunctionError('NOT_FOUND', `No order with id ${missing[0]}`, { orderIds: missing })
   }
 
-  const open = await openBatchOrderIds(admin, orderIds)
-  const refused = orders.filter((o) => !isExportEligible(o, { inOpenBatch: open.has(o.id) }))
+  const [open, since] = await Promise.all([openBatchOrderIds(admin, orderIds), readCutover(admin)])
+  const refused = orders.filter((o) => !isExportEligible(o, { inOpenBatch: open.has(o.id), since }))
   if (refused.length > 0) {
     throw new EdgeFunctionError(
       'CONFLICT',
@@ -447,6 +459,8 @@ function claimMessage(code: string | undefined, orderId: string | undefined): st
       return `${which} is not dispatched any more. Reload the queue.`
     case 'QB_IMPORTED':
       return `${which} came from QuickBooks, so it is already in the accounting system.`
+    case 'BEFORE_CUTOVER':
+      return `${which} was dispatched before the cutover date, so it is not exported.`
     case 'NOTHING_TO_BILL':
       return `${which} has nothing to bill: no line was picked.`
     case 'NOT_FOUND':

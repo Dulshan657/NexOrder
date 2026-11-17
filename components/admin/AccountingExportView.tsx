@@ -15,12 +15,13 @@ import { PageHeader } from '../ui/PageHeader'
 import { Button } from '../ui/Button'
 import { Callout } from '../ui/Callout'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
-import { Field, Textarea } from '../ui/Field'
+import { Field, Input, Textarea } from '../ui/Field'
 import {
   useAccountingExportQueue,
   useCreateExportBatch,
   useDownloadExportBatch,
   useReleaseExportBatch,
+  useSaveExportCutover,
 } from '../../hooks/queries/useAccountingExport'
 import { saveCsvFile, type ExportBatch } from '../../services/supabase/accountingExportService'
 import { formatExportDate } from '../../supabase/functions/_shared/accountingExport/csv'
@@ -46,6 +47,10 @@ const AccountingExportView: React.FC<Props> = ({ currentUser, addToast }) => {
   const createBatch = useCreateExportBatch()
   const download = useDownloadExportBatch()
   const release = useReleaseExportBatch()
+  const saveSince = useSaveExportCutover()
+  const since = queue.data?.since ?? null
+  const [sinceDraft, setSinceDraft] = useState<string | null>(null)
+  const sinceValue = sinceDraft ?? since ?? ''
 
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [releasing, setReleasing] = useState<ExportBatch | null>(null)
@@ -98,6 +103,21 @@ const AccountingExportView: React.FC<Props> = ({ currentUser, addToast }) => {
     })
   }
 
+  const saveCutover = () => {
+    const value = sinceValue === '' ? null : sinceValue
+    saveSince.mutate(
+      value,
+      {
+        onSuccess: () => {
+          setSinceDraft(null)
+          setSelected(new Set())
+          notify(value ? `Only orders dispatched from ${formatExportDate(`${value}T12:00:00Z`)} are offered now.` : 'Cutover cleared: every dispatched order is offered.', 'success')
+        },
+        onError: (e) => notify(e instanceof Error ? e.message : 'The cutover date could not be saved.', 'error'),
+      },
+    )
+  }
+
   const openRelease = (batch: ExportBatch) => {
     setReleasing(batch)
     setReason('')
@@ -139,6 +159,47 @@ const AccountingExportView: React.FC<Props> = ({ currentUser, addToast }) => {
           </Button>
         }
       />
+
+      <section aria-labelledby="ae-cutover-heading" className="rounded-xl border border-stone-200 p-4 space-y-2">
+        <h2 id="ae-cutover-heading" className="text-sm font-semibold text-stone-900">Cutover date</h2>
+        <p className="text-sm text-stone-600">
+          Orders dispatched before this day were invoiced some other way and are never exported. Set it to the day
+          you start using this export.
+        </p>
+        {isAdmin ? (
+          <div className="flex flex-wrap items-end gap-2">
+            <div>
+              <Field label="Dispatched on or after" htmlFor="ae-since">
+                <Input
+                  id="ae-since"
+                  type="date"
+                  value={sinceValue}
+                  onChange={(e: any) => setSinceDraft(e.target.value)}
+                />
+              </Field>
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={saveCutover}
+              loading={saveSince.isPending}
+              disabled={sinceDraft === null || sinceValue === (since ?? '')}
+            >
+              Save
+            </Button>
+            {since && (
+              <Button size="sm" variant="ghost" onClick={() => setSinceDraft('')}>
+                Clear
+              </Button>
+            )}
+          </div>
+        ) : (
+          <p className="text-sm text-stone-800">
+            {since ? `Dispatched on or after ${formatExportDate(`${since}T12:00:00Z`)}` : 'Not set: every dispatched order is offered.'}
+            {' '}Only an Admin can change it.
+          </p>
+        )}
+      </section>
 
       {queue.isError && (
         <Callout tone="danger" title="The queue could not be loaded">

@@ -35,6 +35,25 @@ describe('isExportEligible', () => {
   })
 })
 
+describe('isExportEligible (cutover)', () => {
+  it('honours the cutover date in Sydney time', () => {
+    const since = '2026-11-04'
+    // 2026-11-03T13:30Z is 00:30 on 4 November in Sydney (AEDT, +11): on the day, so in.
+    expect(isExportEligible(order({ dispatchedAt: '2026-11-03T13:30:00Z' }), { inOpenBatch: false, since })).toBe(true)
+    // 2026-11-03T12:30Z is 23:30 on 3 November in Sydney: the day before, so out.
+    expect(isExportEligible(order({ dispatchedAt: '2026-11-03T12:30:00Z' }), { inOpenBatch: false, since })).toBe(false)
+    // No dispatch recorded: the order date decides.
+    expect(
+      isExportEligible(order({ dispatchedAt: null, orderDate: '2026-11-10T00:00:00Z' }), { inOpenBatch: false, since }),
+    ).toBe(true)
+    expect(
+      isExportEligible(order({ dispatchedAt: null, orderDate: '2026-10-01T00:00:00Z' }), { inOpenBatch: false, since }),
+    ).toBe(false)
+    // Blank: no limit.
+    expect(isExportEligible(order({ dispatchedAt: '2020-01-01T00:00:00Z' }), { inOpenBatch: false, since: null })).toBe(true)
+  })
+})
+
 describe('exportFingerprint', () => {
   it('changes on qty, price, tax code or cancellation only', () => {
     const base = exportFingerprint(order())

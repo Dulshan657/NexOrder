@@ -6,7 +6,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 
-const { queue, createMutate, downloadMutate, releaseMutate, saveCsvFile } = vi.hoisted(() => ({
+const { queue, createMutate, downloadMutate, releaseMutate, saveCsvFile, sinceMutate } = vi.hoisted(() => ({
+  sinceMutate: vi.fn(),
   queue: vi.fn(),
   createMutate: vi.fn(),
   downloadMutate: vi.fn(),
@@ -19,6 +20,7 @@ vi.mock('@/hooks/queries/useAccountingExport', () => ({
   useCreateExportBatch: () => ({ mutate: createMutate, isPending: false }),
   useDownloadExportBatch: () => ({ mutate: downloadMutate, isPending: false, variables: undefined }),
   useReleaseExportBatch: () => ({ mutate: releaseMutate, isPending: false }),
+  useSaveExportCutover: () => ({ mutate: sinceMutate, isPending: false }),
 }))
 vi.mock('@/services/supabase/accountingExportService', () => ({ saveCsvFile }))
 
@@ -52,6 +54,8 @@ const data = {
     },
   ],
   pendingTruncated: false,
+  since: '2026-11-01' as string | null,
+  moreBatches: false,
   batches: [
     {
       id: 11,
@@ -65,6 +69,7 @@ const data = {
       releasedByName: null,
       releaseReason: null,
       changedOrderIds: ['ORD-1'],
+      changeChecked: true,
     },
   ],
 }
@@ -105,6 +110,27 @@ describe('AccountingExportView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Download' }))
     expect(downloadMutate).toHaveBeenCalledWith(11, expect.anything())
     expect(screen.queryByRole('button', { name: 'Release' })).toBeNull()
+  })
+
+  it('lets an Admin set the cutover date, and only an Admin', () => {
+    render(<AccountingExportView currentUser={manager} />)
+    expect(screen.queryByLabelText('Dispatched on or after')).toBeNull()
+    expect(screen.getByText(/01\/11\/2026/)).toBeTruthy()
+    cleanup()
+
+    render(<AccountingExportView currentUser={admin} />)
+    const input = screen.getByLabelText('Dispatched on or after') as HTMLInputElement
+    expect(input.value).toBe('2026-11-01')
+    fireEvent.change(input, { target: { value: '2026-11-10' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(sinceMutate).toHaveBeenCalledWith('2026-11-10', expect.anything())
+  })
+
+  it('lets an Admin clear the cutover date', () => {
+    render(<AccountingExportView currentUser={admin} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(sinceMutate).toHaveBeenCalledWith(null, expect.anything())
   })
 
   it('makes an Admin give a reason before releasing', () => {

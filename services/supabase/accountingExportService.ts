@@ -35,6 +35,8 @@ export interface ExportBatch {
 export interface ExportQueue {
   pending: PendingExportOrder[]
   pendingTruncated: boolean
+  /** The cutover date (YYYY-MM-DD): orders dispatched before it are not offered. */
+  since: string | null
   /** More batches exist below the oldest one listed. */
   moreBatches: boolean
   batches: ExportBatch[]
