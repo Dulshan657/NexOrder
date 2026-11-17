@@ -43,6 +43,7 @@
 -- reader and writer. config/lockedTables.mjs carries both tables.
 --
 -- Rollback (nothing else references these objects):
+--   DROP FUNCTION public.acct_export_pending_ids(INT);
 --   DROP FUNCTION public.acct_export_release(BIGINT, UUID, TEXT);
 --   DROP FUNCTION public.acct_export_claim(JSONB, TEXT, INT, UUID);
 --   DROP TABLE public.accounting_export_orders;
@@ -250,5 +251,41 @@ $$;
 
 REVOKE ALL ON FUNCTION public.acct_export_release(BIGINT, UUID, TEXT) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.acct_export_release(BIGINT, UUID, TEXT) TO service_role;
+
+-- -----------------------------------------------------------------------------
+-- acct_export_pending_ids
+-- The queue: ids of orders the claim would accept, newest dispatch first.
+-- Same rules as acct_export_claim, so the screen never offers an order the
+-- claim refuses. Doing this in SQL keeps the open-batch exclusion off the URL
+-- (a PostgREST `not.in` list grows with every order ever exported).
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.acct_export_pending_ids(p_limit INT)
+RETURNS TABLE (order_id TEXT)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+    SELECT o.id
+    FROM public.orders o
+    WHERE o.status IN ('dispatched', 'delivered')
+      AND (o.qb_invoice_number IS NULL OR o.qb_invoice_number = '')
+      AND NOT EXISTS (
+          SELECT 1 FROM public.accounting_export_orders m
+          WHERE m.order_id = o.id AND m.released_at IS NULL
+      )
+      AND (
+          EXISTS (SELECT 1 FROM public.pick_progress p WHERE p.order_id = o.id)
+          OR (
+              NOT EXISTS (SELECT 1 FROM public.pick_differences d WHERE d.order_id = o.id)
+              AND EXISTS (SELECT 1 FROM public.order_items i WHERE i.order_id = o.id)
+          )
+      )
+    ORDER BY o.order_date DESC, o.id DESC
+    LIMIT GREATEST(1, LEAST(COALESCE(p_limit, 500), 2000));
+$$;
+
+REVOKE ALL ON FUNCTION public.acct_export_pending_ids(INT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.acct_export_pending_ids(INT) TO service_role;
 
 COMMIT;

@@ -73,7 +73,7 @@ describe('roleCanOpenTab', () => {
     const tab = 'Accounting Export' as AdminTab
     expect(roleCanOpenTab('Admin', tab)).toBe(true)
     expect(roleCanOpenTab('Manager', tab)).toBe(true)
-    for (const role of ['Field Sales Rep', 'Office Sales Rep', 'Customer', 'Warehouse']) {
+    for (const role of ['Field Sales Rep', 'Office Sales Rep', 'Restaurant/Hotel Customer', 'Warehouse', 'QR Staff']) {
       expect(roleCanOpenTab(role, tab), role).toBe(false)
     }
     // A build without sales_orders does not ship it.

@@ -69,3 +69,11 @@ export interface ExportRow {
   lineTotalCents: number
   taxCode: TaxCode
 }
+
+/** A release reason is mandatory: it is the only record of why a batch went back. */
+export const RELEASE_REASON_MIN = 5
+export const RELEASE_REASON_MAX = 500
+
+/** Most orders one batch may hold, and most the queue lists at once. */
+export const MAX_ORDERS_PER_BATCH = 500
+export const PENDING_LIST_LIMIT = 500

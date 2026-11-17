@@ -132,4 +132,8 @@ export const LOCKED_TABLES = [
   // created with REVOKE ALL from PUBLIC/anon/authenticated and no policies. Readable
   // only in the database until the office screen arrives with its own brief.
   { table: 'pick_differences', fn: 'record-short-pick / record-pick', migration: '00140' },
+  // Accounting export (00148, NX-0040). Service role only: created with REVOKE ALL
+  // from PUBLIC/anon/authenticated and no policies; the function is the only reader.
+  { table: 'accounting_export_batches', fn: 'accounting-export', migration: '00148' },
+  { table: 'accounting_export_orders', fn: 'accounting-export', migration: '00148' },
 ]

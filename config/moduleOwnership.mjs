@@ -52,6 +52,8 @@ export const FUNCTION_MODULES = {
   'cancel-order': 'sales_orders',
   // QuickBooks invoices become orders here, as they do through place-order.
   'import-qb-invoices': 'sales_orders',
+  // Dispatched orders out to the accounting system as a CSV batch (NX-0040).
+  'accounting-export': 'sales_orders',
 
   // ── shop ──────────────────────────────────────────────────────────────────
   // Self-service ordering: the catalogue browse, the cart, the pantry, and the
