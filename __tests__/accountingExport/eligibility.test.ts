@@ -1,0 +1,73 @@
+import { describe, it, expect } from 'vitest'
+import {
+  dispatchedAtFromHistory,
+  exportFingerprint,
+  isExportEligible,
+} from '../../supabase/functions/_shared/accountingExport/eligibility'
+import { line, order } from './fixtures'
+
+const NOT_BATCHED = { inOpenBatch: false }
+
+describe('isExportEligible', () => {
+  it('only dispatched or delivered, picked, unbatched orders', () => {
+    for (const status of ['dispatched', 'delivered']) {
+      expect(isExportEligible(order({ status }), NOT_BATCHED), status).toBe(true)
+    }
+    for (const status of ['processing', 'processed', 'picked', 'packed', 'cancelled']) {
+      expect(isExportEligible(order({ status }), NOT_BATCHED), status).toBe(false)
+    }
+    // Nothing left the building: nothing to bill.
+    expect(isExportEligible(order({ lines: [line({ pickedQty: 0 })] }), NOT_BATCHED)).toBe(false)
+    expect(isExportEligible(order({ lines: [] }), NOT_BATCHED)).toBe(false)
+    // Already in a batch nobody has released.
+    expect(isExportEligible(order(), { inOpenBatch: true })).toBe(false)
+  })
+
+  it('never a QuickBooks-imported order', () => {
+    // It came FROM the accounting system (NX-0026/0029); sending it back bills twice.
+    expect(isExportEligible(order({ qbInvoiceNumber: 'INV-5521' }), NOT_BATCHED)).toBe(false)
+    expect(isExportEligible(order({ qbInvoiceNumber: null }), NOT_BATCHED)).toBe(true)
+  })
+})
+
+describe('exportFingerprint', () => {
+  it('changes on qty, price, tax code or cancellation only', () => {
+    const base = exportFingerprint(order())
+    expect(exportFingerprint(order())).toBe(base)
+
+    expect(exportFingerprint(order({ lines: [line({ pickedQty: 4 })] }))).not.toBe(base)
+    expect(exportFingerprint(order({ lines: [line({ unitPrice: '12.49' })] }))).not.toBe(base)
+    expect(exportFingerprint(order({ lines: [line({ taxCode: 'GST Free' })] }))).not.toBe(base)
+    expect(exportFingerprint(order({ status: 'cancelled' }))).not.toBe(base)
+
+    // Moving from dispatched to delivered changes nothing billable.
+    expect(exportFingerprint(order({ status: 'delivered' }))).toBe(base)
+    // Neither does a renamed customer, nor the price's spelling.
+    expect(
+      exportFingerprint(order({ customer: { name: 'Renamed', abn: null, billingEmail: null } })),
+    ).toBe(base)
+    expect(exportFingerprint(order({ lines: [line({ unitPrice: 12.5 })] }))).toBe(base)
+    // Nor the order its lines arrive in.
+    const two = [line({ orderItemId: 1 }), line({ orderItemId: 2, sku: 'B' })]
+    expect(exportFingerprint(order({ lines: [...two].reverse() }))).toBe(
+      exportFingerprint(order({ lines: two })),
+    )
+  })
+})
+
+describe('dispatchedAtFromHistory', () => {
+  it('reads the first dispatched entry, falling back to delivered', () => {
+    expect(
+      dispatchedAtFromHistory([
+        { status: 'processing', timestamp: '2026-11-01T00:00:00Z' },
+        { status: 'dispatched', timestamp: '2026-11-04T01:00:00Z' },
+        { status: 'delivered', timestamp: '2026-11-05T01:00:00Z' },
+      ]),
+    ).toBe('2026-11-04T01:00:00Z')
+    expect(
+      dispatchedAtFromHistory([{ status: 'delivered', timestamp: '2026-11-05T01:00:00Z' }]),
+    ).toBe('2026-11-05T01:00:00Z')
+    expect(dispatchedAtFromHistory(null)).toBeNull()
+    expect(dispatchedAtFromHistory([{ status: 'processing', timestamp: 'x' }])).toBeNull()
+  })
+})

@@ -29,6 +29,7 @@ export type AdminTab =
   | 'HoReCa'
   | 'HoReCa Insights'
   | 'Order Import'
+  | 'Accounting Export'
   | 'Promotions'
   | 'Accounts'
   | 'New Order'
@@ -59,6 +60,7 @@ export const ADMIN_TABS: ReadonlyArray<AdminTab> = [
   'HoReCa Insights',
   'New Order',
   'Order Import',
+  'Accounting Export',
   'Promotions',
   'Accounts',
   'Stock',
@@ -106,6 +108,7 @@ export const ADMIN_TAB_LABELS: Record<AdminTab, string> = {
   HoReCa: 'HoReCa',
   'HoReCa Insights': 'HoReCa Insights',
   'Order Import': 'Order Import',
+  'Accounting Export': 'Accounting Export',
   Promotions: 'Promotions',
   Accounts: 'Accounts',
   'New Order': 'New Order',
@@ -174,6 +177,7 @@ const TAB_MODULES: Partial<Record<AdminTab, ModuleName>> = {
 
   'New Order': 'sales_orders',
   'Order Import': 'sales_orders',
+  'Accounting Export': 'sales_orders',
 
   'HoReCa Insights': 'field_ops',
   'Scheduled Visits': 'field_ops',
@@ -244,6 +248,7 @@ const TABS_BY_ROLE: Record<string, ReadonlyArray<AdminTab>> = {
     'HoReCa Insights',
     'New Order',
     'Order Import',
+    'Accounting Export',
     'Promotions',
     'Accounts',
     'Stock',
