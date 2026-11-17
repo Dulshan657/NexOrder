@@ -173,6 +173,7 @@ export function toProduct(
     leadTimeDays: row.lead_time_days ?? undefined,
     preferredSupplierId: row.preferred_supplier_id ?? undefined,
     isActive: row.is_active ?? undefined,
+    taxCode: row.tax_code === 'GST Free' ? 'GST Free' : row.tax_code === 'GST' ? 'GST' : undefined,
     barcode: row.barcode ?? undefined,
     sizeFactor: row.size_factor != null ? Number(row.size_factor) : undefined,
     // Embedded UOM list (mig 00067), sorted. Absent on rows read without the
@@ -230,6 +231,7 @@ export function fromProduct(p: Partial<Product>): Record<string, unknown> {
   if (p.leadTimeDays !== undefined) row.lead_time_days = p.leadTimeDays
   if (p.preferredSupplierId !== undefined) row.preferred_supplier_id = p.preferredSupplierId
   if (p.isActive !== undefined) row.is_active = p.isActive
+  if (p.taxCode !== undefined) row.tax_code = p.taxCode
   if (p.barcode !== undefined) row.barcode = p.barcode
   if (p.sizeFactor !== undefined) row.size_factor = p.sizeFactor
   // UOM list (mig 00067) — mutate-product validates + persists via set_product_uoms.

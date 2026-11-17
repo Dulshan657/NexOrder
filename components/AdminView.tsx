@@ -45,6 +45,7 @@ const SettingsView = lazyWithRetry(() => import('./admin/settings/SettingsView')
 // the exact failure the comment above warns about, sitting twenty lines below
 // it. They are lazy and gated now.
 const OrderImportPage = MODULE_SALES_ORDERS ? lazyWithRetry(() => import('./OrderImportPage')) : null;
+const AccountingExportView = MODULE_SALES_ORDERS ? lazyWithRetry(() => import('./admin/AccountingExportView')) : null;
 const NewOrderView = MODULE_SALES_ORDERS ? lazyWithRetry(() => import('./admin/NewOrderView')) : null;
 const AccountsAgingTable = MODULE_INVOICING ? lazyWithRetry(() => import('./AccountsAgingTable')) : null;
 
@@ -184,6 +185,9 @@ const AdminView: React.FC<AdminViewProps> = (props) => {
                     />
                 )}
                 {MODULE_SALES_ORDERS && props.activeTab === 'Order Import' && <OrderImportPage orders={props.allOrders} invoices={props.invoices} hoReCas={props.hoReCas} currentUser={props.currentUser} onReorder={props.onReorder} onViewDetail={props.onViewOrderDetail} onUpdateStatus={props.onUpdateOrderStatus} onBack={() => {}} highlightOrderId={props.highlightOrderId ?? null} onClearHighlightOrderId={props.onClearHighlightOrderId} />}
+                {MODULE_SALES_ORDERS && props.activeTab === 'Accounting Export' && (props.currentUser.role === UserRole.ADMIN || props.currentUser.role === UserRole.MANAGER) && (
+                    <AccountingExportView currentUser={props.currentUser} addToast={props.addToast} />
+                )}
                 {MODULE_PROMOTIONS && props.activeTab === 'Promotions' && (props.currentUser.role === UserRole.ADMIN || props.currentUser.role === UserRole.MANAGER) && props.promotions && props.onAddPromotion && props.onUpdatePromotion && props.onDeletePromotion && (
                     <PromotionAdmin promotions={props.promotions} products={props.products} hoReCas={props.hoReCas} users={props.users} onAdd={props.onAddPromotion} onUpdate={props.onUpdatePromotion} onDelete={props.onDeletePromotion} onError={props.onPromotionError} />
                 )}

@@ -97,6 +97,7 @@ export type Database = {
           is_active: boolean
           barcode: string | null
           size_factor: number
+          tax_code: string
           created_at: string
         }
         Insert: {
@@ -129,6 +130,7 @@ export type Database = {
           is_active?: boolean
           barcode?: string | null
           size_factor?: number
+          tax_code?: string
           created_at?: string
         }
         Update: {
@@ -161,6 +163,7 @@ export type Database = {
           is_active?: boolean
           barcode?: string | null
           size_factor?: number
+          tax_code?: string
           created_at?: string
         }
         Relationships: []
