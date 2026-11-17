@@ -38,6 +38,7 @@ import {
   type PickRow,
 } from '../_shared/accountingExport/assemble.ts'
 import { buildExportRows } from '../_shared/accountingExport/buildRows.ts'
+import { readAllIn } from '../_shared/accountingExport/paging.ts'
 import { batchFileName, toAccountingCsv } from '../_shared/accountingExport/csv.ts'
 import { exportFingerprint, isExportEligible } from '../_shared/accountingExport/eligibility.ts'
 import {
@@ -49,11 +50,17 @@ import {
 } from '../_shared/accountingExport/types.ts'
 
 const ALLOWED: ReadonlyArray<UserRole> = ['Admin', 'Manager']
-const RECENT_BATCHES = 30
-const IN_CHUNK = 150
+const BATCHES_PER_PAGE = 30
+/** "Changed since export" is checked for the newest open batches only: it reloads
+ *  every order they hold, and a bookkeeper corrects drift soon after export. */
+const CHANGE_CHECK_BATCHES = 10
 
 const inputSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('list') }),
+  z.object({
+    action: z.literal('list'),
+    /** Page the batch history: batches numbered below this. */
+    beforeBatchNumber: z.number().int().positive().optional(),
+  }),
   z.object({
     action: z.literal('create_batch'),
     orderIds: z.array(z.string().min(1).max(64)).min(1).max(MAX_ORDERS_PER_BATCH),
@@ -98,7 +105,7 @@ serve(async (req: Request) => {
     let result: unknown
     switch (input.action) {
       case 'list':
-        result = await listQueue(admin)
+        result = await listQueue(admin, input.beforeBatchNumber ?? null)
         break
       case 'create_batch':
         // Its own bucket: a burst of cheap list calls must not lock out an export.
@@ -140,30 +147,50 @@ async function limit(key: string, max: number): Promise<void> {
 
 // ── Loading ─────────────────────────────────────────────────────────────────
 
-function chunks<T>(list: ReadonlyArray<T>, size: number): T[][] {
-  const out: T[][] = []
-  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size))
-  return out
-}
-
+/**
+ * Every row of `table` whose `column` is in `ids`, paged past the 1000-row cap
+ * (review finding H1: an un-paged read dropped order lines without an error).
+ * `orderBy` must be a unique key, or rows can repeat or vanish between pages.
+ */
 async function selectIn<T>(
   admin: SupabaseClient,
   table: string,
   columns: string,
   column: string,
   ids: ReadonlyArray<string>,
+  orderBy: ReadonlyArray<string> = ['id'],
 ): Promise<T[]> {
-  const rows: T[] = []
-  for (const part of chunks(ids, IN_CHUNK)) {
-    const { data, error } = await admin.from(table).select(columns).in(column, part)
-    if (error) throw new EdgeFunctionError('INTERNAL', `Failed to read ${table}: ${error.message}`)
-    rows.push(...((data ?? []) as T[]))
+  try {
+    return await readAllIn<T>(ids, (chunk, from, to) => {
+      let q = admin.from(table).select(columns).in(column, chunk)
+      for (const key of orderBy) q = q.order(key, { ascending: true })
+      return q.range(from, to) as any
+    })
+  } catch (e) {
+    throw new EdgeFunctionError('INTERNAL', `Failed to read ${table}: ${e instanceof Error ? e.message : e}`)
   }
-  return rows
+}
+
+/** How many order_items the database holds for these orders, counted server-side. */
+async function countOrderItems(admin: SupabaseClient, ids: ReadonlyArray<string>): Promise<number> {
+  let total = 0
+  for (let i = 0; i < ids.length; i += 100) {
+    const { count, error } = await admin
+      .from('order_items')
+      .select('id', { count: 'exact', head: true })
+      .in('order_id', ids.slice(i, i + 100))
+    if (error) throw new EdgeFunctionError('INTERNAL', `Failed to count order lines: ${error.message}`)
+    total += count ?? 0
+  }
+  return total
 }
 
 /** The orders, in the order of `ids`, ready for the shared module. */
-async function loadExportOrders(admin: SupabaseClient, ids: ReadonlyArray<string>): Promise<ExportOrderInput[]> {
+async function loadExportOrders(
+  admin: SupabaseClient,
+  ids: ReadonlyArray<string>,
+  opts: { verifyComplete?: boolean } = {},
+): Promise<ExportOrderInput[]> {
   if (ids.length === 0) return []
   const [orders, items, picks, shorts] = await Promise.all([
     selectIn<OrderRow>(
@@ -180,9 +207,20 @@ async function loadExportOrders(admin: SupabaseClient, ids: ReadonlyArray<string
       'order_id',
       ids,
     ),
-    selectIn<PickRow>(admin, 'pick_progress', 'order_id, order_item_id, picked_qty', 'order_id', ids),
-    selectIn<{ order_id: string }>(admin, 'pick_differences', 'order_id', 'order_id', ids),
+    selectIn<PickRow>(admin, 'pick_progress', 'id, order_id, order_item_id, picked_qty', 'order_id', ids),
+    selectIn<{ order_id: string }>(admin, 'pick_differences', 'id, order_id', 'order_id', ids),
   ])
+
+  // A file is money: refuse to build one from a read that came back short.
+  if (opts.verifyComplete) {
+    const expected = await countOrderItems(admin, ids)
+    if (expected !== items.length) {
+      throw new EdgeFunctionError(
+        'INTERNAL',
+        `Read ${items.length} of ${expected} order lines; nothing was exported. Try again.`,
+      )
+    }
+  }
   const byId = new Map(orders.map((o) => [o.id, o]))
   const ordered = ids.map((id) => byId.get(id)).filter((o): o is OrderRow => Boolean(o))
   return assembleExportOrders(ordered, items, picks, shorts.map((s) => s.order_id))
@@ -192,16 +230,17 @@ async function openBatchOrderIds(admin: SupabaseClient, ids: ReadonlyArray<strin
   const rows = await selectIn<{ order_id: string; released_at: string | null }>(
     admin,
     'accounting_export_orders',
-    'order_id, released_at',
+    'batch_id, order_id, released_at',
     'order_id',
     ids,
+    ['batch_id', 'order_id'],
   )
   return new Set(rows.filter((r) => r.released_at === null).map((r) => r.order_id))
 }
 
 // ── Actions ─────────────────────────────────────────────────────────────────
 
-async function listQueue(admin: SupabaseClient) {
+async function listQueue(admin: SupabaseClient, beforeBatchNumber: number | null) {
   const { data: pendingIds, error: pendingError } = await admin.rpc('acct_export_pending_ids', {
     p_limit: PENDING_LIST_LIMIT,
   })
@@ -225,7 +264,7 @@ async function listQueue(admin: SupabaseClient) {
       }
     })
 
-  const { data: batchRows, error: batchError } = await admin
+  let batchQuery = admin
     .from('accounting_export_batches')
     .select(
       'id, batch_number, created_at, order_count, row_count, released_at, release_reason, ' +
@@ -233,20 +272,30 @@ async function listQueue(admin: SupabaseClient) {
         'releaser:profiles!accounting_export_batches_released_by_fkey(name)',
     )
     .order('batch_number', { ascending: false })
-    .limit(RECENT_BATCHES)
+    .limit(BATCHES_PER_PAGE + 1)
+  if (beforeBatchNumber !== null) batchQuery = batchQuery.lt('batch_number', beforeBatchNumber)
+  const { data: batchRows, error: batchError } = await batchQuery
   if (batchError) throw new EdgeFunctionError('INTERNAL', `Failed to list batches: ${batchError.message}`)
-  const batches = (batchRows ?? []) as any[]
+  const fetched = (batchRows ?? []) as any[]
+  const moreBatches = fetched.length > BATCHES_PER_PAGE
+  const batches = fetched.slice(0, BATCHES_PER_PAGE)
 
   // "Changed since export": today's fingerprint against the one stored, for the
-  // orders of the batches on screen that still hold them.
-  const openBatchIds = batches.filter((b) => b.released_at === null).map((b) => String(b.id))
+  // orders of the newest open batches on this page (review M2: checking every
+  // open batch reloads every order ever exported, on every visit).
+  const checkedBatchIds = batches
+    .filter((b) => b.released_at === null)
+    .slice(0, CHANGE_CHECK_BATCHES)
+    .map((b) => String(b.id))
   const members = await selectIn<{ batch_id: number; order_id: string; fingerprint: string }>(
     admin,
     'accounting_export_orders',
     'batch_id, order_id, fingerprint',
     'batch_id',
-    openBatchIds,
+    checkedBatchIds,
+    ['batch_id', 'order_id'],
   )
+  const checked = new Set(checkedBatchIds.map(Number))
   const current = await loadExportOrders(admin, [...new Set(members.map((m) => m.order_id))])
   const nowPrint = new Map(current.map((o) => [o.id, exportFingerprint(o)]))
   const changedByBatch = new Map<number, string[]>()
@@ -261,6 +310,7 @@ async function listQueue(admin: SupabaseClient) {
   return {
     pending,
     pendingTruncated: ids.length >= PENDING_LIST_LIMIT,
+    moreBatches,
     batches: batches.map((b) => ({
       id: Number(b.id),
       batchNumber: b.batch_number,
@@ -273,13 +323,14 @@ async function listQueue(admin: SupabaseClient) {
       releasedByName: b.releaser?.name ?? null,
       releaseReason: b.release_reason,
       changedOrderIds: (changedByBatch.get(Number(b.id)) ?? []).sort(),
+      changeChecked: checked.has(Number(b.id)),
     })),
   }
 }
 
 async function createBatch(admin: SupabaseClient, auth: Auth, rawIds: ReadonlyArray<string>) {
   const orderIds = [...new Set(rawIds)]
-  const orders = await loadExportOrders(admin, orderIds)
+  const orders = await loadExportOrders(admin, orderIds, { verifyComplete: true })
   const found = new Set(orders.map((o) => o.id))
   const missing = orderIds.filter((id) => !found.has(id))
   if (missing.length > 0) {

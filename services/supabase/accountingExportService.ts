@@ -28,11 +28,15 @@ export interface ExportBatch {
   releaseReason: string | null
   /** Orders whose billing changed after this batch was exported. */
   changedOrderIds: string[]
+  /** Whether the change check ran for this batch (the newest open ones only). */
+  changeChecked: boolean
 }
 
 export interface ExportQueue {
   pending: PendingExportOrder[]
   pendingTruncated: boolean
+  /** More batches exist below the oldest one listed. */
+  moreBatches: boolean
   batches: ExportBatch[]
 }
 
@@ -50,8 +54,11 @@ async function call<T>(body: Record<string, unknown>, fallback: string): Promise
   return data
 }
 
-export function fetchExportQueue(): Promise<ExportQueue> {
-  return call<ExportQueue>({ action: 'list' }, 'The accounting export queue could not be loaded.')
+export function fetchExportQueue(beforeBatchNumber?: number): Promise<ExportQueue> {
+  return call<ExportQueue>(
+    beforeBatchNumber ? { action: 'list', beforeBatchNumber } : { action: 'list' },
+    'The accounting export queue could not be loaded.',
+  )
 }
 
 export function createExportBatch(orderIds: string[]): Promise<ExportFile> {
@@ -69,9 +76,10 @@ export function releaseExportBatch(batchId: number, reason: string): Promise<{ o
   )
 }
 
-/** Hand the browser a file to save. The CSV is saved exactly as the server stored it. */
+/** Hand the browser a file to save: the CSV exactly as the server stored it,
+ *  behind a UTF-8 byte-order mark so Excel does not garble "Café". */
 export function saveCsvFile(file: Pick<ExportFile, 'csv' | 'fileName'>): void {
-  const blob = new Blob([file.csv], { type: 'text/csv;charset=utf-8;' })
+  const blob = new Blob(['\uFEFF', file.csv], { type: 'text/csv;charset=utf-8;' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url

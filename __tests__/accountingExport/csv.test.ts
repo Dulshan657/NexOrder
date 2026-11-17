@@ -72,6 +72,14 @@ describe('toAccountingCsv', () => {
     expect(row).not.toContain('null')
   })
 
+  it('never puts an apostrophe on a number it formatted', () => {
+    // A credit line would be negative; Excel must still read it as a number.
+    const row = toAccountingCsv([
+      { ...buildExportRows([order()])[0], quantity: -2, unitPriceCents: -150, lineTotalCents: 300 },
+    ]).split('\r\n')[1]
+    expect(row).toContain('"-2","-1.50","3.00"')
+  })
+
   it('quotes embedded commas, quotes and newlines', () => {
     const csv = toAccountingCsv(
       buildExportRows([order({ lines: [line({ description: 'Oil, "extra"\nvirgin' })] })]),

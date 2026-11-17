@@ -39,46 +39,59 @@ export function neutraliseFormula(value: string): string {
 }
 
 export function csvField(value: string): string {
-  return `"${neutraliseFormula(value).replace(/"/g, '""')}"`
+  return quote(neutraliseFormula(value))
 }
+
+/** A number we formatted ourselves: quoted, but never given an apostrophe, so a
+ *  spreadsheet still reads it as a number. */
+function numberField(value: string): string {
+  return quote(value)
+}
+
+function quote(value: string): string {
+  return `"${value.replace(/"/g, '""')}"`
+}
+
+// Built once: constructing an Intl formatter per cell cost ~2.5 s per 15k dates
+// in review, enough to blow a large batch's CPU budget.
+const DATE_FORMAT = new Intl.DateTimeFormat('en-AU', {
+  timeZone: EXPORT_TIME_ZONE,
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+})
 
 /** DD/MM/YYYY in Sydney time, or '' for a missing or unreadable date. */
 export function formatExportDate(iso: string | null): string {
   if (!iso) return ''
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return ''
-  const parts = new Intl.DateTimeFormat('en-AU', {
-    timeZone: EXPORT_TIME_ZONE,
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  }).formatToParts(date)
+  const parts = DATE_FORMAT.formatToParts(date)
   const get = (type: string) => parts.find((p) => p.type === type)?.value ?? ''
   return `${get('day')}/${get('month')}/${get('year')}`
 }
 
-function rowValues(row: ExportRow): string[] {
+function rowFields(row: ExportRow): string[] {
   return [
-    row.orderNumber,
-    formatExportDate(row.orderDate),
-    formatExportDate(row.dispatchDate),
-    row.customerName,
-    row.customerAbn,
-    row.billingEmail,
-    row.sku,
-    row.description,
-    row.uom,
-    String(row.quantity),
-    formatCents(row.unitPriceCents),
-    formatCents(row.lineTotalCents),
-    row.taxCode,
+    csvField(row.orderNumber),
+    csvField(formatExportDate(row.orderDate)),
+    csvField(formatExportDate(row.dispatchDate)),
+    csvField(row.customerName),
+    csvField(row.customerAbn),
+    csvField(row.billingEmail),
+    csvField(row.sku),
+    csvField(row.description),
+    csvField(row.uom),
+    numberField(String(row.quantity)),
+    numberField(formatCents(row.unitPriceCents)),
+    numberField(formatCents(row.lineTotalCents)),
+    csvField(row.taxCode),
   ]
 }
 
 export function toAccountingCsv(rows: ReadonlyArray<ExportRow>): string {
-  return [[...ACCOUNTING_CSV_HEADERS], ...rows.map(rowValues)]
-    .map((values) => values.map(csvField).join(','))
-    .join('\r\n')
+  const header = ACCOUNTING_CSV_HEADERS.map(csvField).join(',')
+  return [header, ...rows.map((row) => rowFields(row).join(','))].join('\r\n')
 }
 
 /** `accounting-export-0007.csv`, so files sort in batch order. */

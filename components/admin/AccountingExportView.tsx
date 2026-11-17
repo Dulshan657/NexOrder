@@ -40,7 +40,9 @@ interface Props {
 
 const AccountingExportView: React.FC<Props> = ({ currentUser, addToast }) => {
   const isAdmin = currentUser.role === UserRole.ADMIN
-  const queue = useAccountingExportQueue()
+  // Batch history pages backwards; the queue itself always comes from page one.
+  const [beforeBatch, setBeforeBatch] = useState<number | undefined>(undefined)
+  const queue = useAccountingExportQueue(beforeBatch)
   const createBatch = useCreateExportBatch()
   const download = useDownloadExportBatch()
   const release = useReleaseExportBatch()
@@ -234,6 +236,11 @@ const AccountingExportView: React.FC<Props> = ({ currentUser, addToast }) => {
         <h2 id="ae-batches-heading" className="text-base font-display font-semibold text-stone-900">
           Exported batches
         </h2>
+        {beforeBatch !== undefined && (
+          <Button variant="ghost" size="sm" onClick={() => setBeforeBatch(undefined)}>
+            Back to the newest batches
+          </Button>
+        )}
         {batches.length === 0 ? (
           <p className="text-sm text-stone-600">No batches yet.</p>
         ) : (
@@ -290,6 +297,15 @@ const AccountingExportView: React.FC<Props> = ({ currentUser, addToast }) => {
               </li>
             ))}
           </ul>
+        )}
+        {queue.data?.moreBatches && batches.length > 0 && (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setBeforeBatch(batches[batches.length - 1].batchNumber)}
+          >
+            Show older batches
+          </Button>
         )}
       </section>
 

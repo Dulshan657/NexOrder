@@ -11,10 +11,10 @@ export const accountingExportKeys = {
   queue: ['accounting-export', 'queue'] as const,
 }
 
-export function useAccountingExportQueue() {
+export function useAccountingExportQueue(beforeBatchNumber?: number) {
   return useQuery({
-    queryKey: accountingExportKeys.queue,
-    queryFn: fetchExportQueue,
+    queryKey: [...accountingExportKeys.queue, beforeBatchNumber ?? null],
+    queryFn: () => fetchExportQueue(beforeBatchNumber),
     // A dispatch elsewhere adds to the queue; refetch on focus rather than poll.
     staleTime: 30_000,
   })
