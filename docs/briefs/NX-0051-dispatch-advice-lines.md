@@ -49,3 +49,27 @@ No migration, no new RPC, no change to `update-order-status`, and no UI change.
 - Any office screen for pick differences.
 
 ## FINAL
+
+| Acceptance | Status | Evidence | Note |
+|---|---|---|---|
+| A1 | claimed | `loadOrderForDoc for one warehouse > lists lines picked at bins inside the warehouse`: on base it gets `[]` (the reported empty advice); it passes on the tip | |
+| A2 | claimed | `loadOrderForDoc for one warehouse > leaves out picks made in another warehouse`: on base it gets `[]`; it passes on the tip | |
+| A3 | claimed | `loadOrderForDoc for the whole order > lists every line with what was picked anywhere (unchanged by NX-0051)`: passes on base and tip | Regression test, not fail-first by design |
+| A4 | not-claimed | — | To be done after merge: deploy:dev, dispatch an order picked at a bin, open its advice from Documents |
+
+Also in this branch, after an independent review:
+- A failed `pick_progress` read now throws instead of being read as "nothing picked". This applies to the whole-order load too, so the Dispatch advice button and the pick slip now return an error rather than a misleading document.
+- A pick location with no warehouse is logged and left out.
+- Tests cover a pick recorded at the warehouse row itself, one `inv_root_warehouse` call per distinct location, and the failed read.
+
+Checks on the tip:
+- the full unit suite: 490 files and 7,170 tests passed before the follow-ups; the file's 6 tests pass after them;
+- `check:edge-types`: 92 functions clean.
+
+### Not claimed
+
+- The 4 empty advices already stored on the tenant are not regenerated.
+- A line closed short with 0 picked at a warehouse is still left off that warehouse's advice.
+- One RPC per distinct pick location runs in parallel and unbounded. That is fine for today's order sizes, but a very large order would make many calls. If any call fails, the advice is not made (dispatch itself is unaffected; update-order-status catches the error).
+- On a line split across warehouses, a per-warehouse advice still shows the whole-order "ordered" quantity, and the location column shows only the last bin's code. Both predate this change.
+- Nothing was run against a live database: the tests use a fake client.
