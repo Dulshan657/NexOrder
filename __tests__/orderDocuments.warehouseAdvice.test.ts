@@ -26,7 +26,7 @@ const CODE: Record<number, string> = { [BIN_A]: 'W1-A', [BIN_B]: 'W1-B', [BIN_C]
  * A fake service-role client that applies `.eq()` filters for real, so the
  * loader's own query decides which rows it sees.
  */
-function fakeAdmin(tables: Record<string, Row[]>) {
+function fakeAdmin(tables: Record<string, Row[]>, failReads: string[] = []) {
   const rpc = vi.fn(async (name: string, args: any): Promise<any> => {
     if (name === 'inv_root_warehouse') return { data: ROOT[args.p_location_id] ?? null, error: null }
     if (name === 'wie_order_alloc_bins') return { data: [], error: null }
@@ -48,7 +48,9 @@ function fakeAdmin(tables: Record<string, Row[]>) {
       single: async () => (rows[0] ? { data: rows[0], error: null } : { data: null, error: { message: 'none' } }),
       maybeSingle: async () => ({ data: rows[0] ?? null, error: null }),
       then: (resolve: (v: unknown) => unknown, reject?: (e: unknown) => unknown) =>
-        Promise.resolve({ data: rows, error: null }).then(resolve, reject),
+        Promise.resolve(
+          failReads.includes(table) ? { data: null, error: { message: `${table} read failed` } } : { data: rows, error: null },
+        ).then(resolve, reject),
     }
     return q
   })
@@ -64,7 +66,7 @@ const pick = (order_item_id: number, picked_qty: number, location_id: number): R
   batches: null,
 })
 
-function orderWithPicks(picks: Row[]) {
+function orderWithPicks(picks: Row[], failReads: string[] = []) {
   return fakeAdmin({
     orders: [{ id: 'ORD-1', status: 'dispatched', order_date: '2026-11-30', delivery_date: null, horeca_id: 1, horecas: { name: 'Test Cafe', address: '1 Test St' } }],
     order_items: [
@@ -74,8 +76,8 @@ function orderWithPicks(picks: Row[]) {
     ],
     pick_progress: picks,
     locations: [{ id: W1, kind: 'WAREHOUSE', code: 'W1' }, { id: W2, kind: 'WAREHOUSE', code: 'W2' }],
-    app_settings: [{ company_name: 'Test Co', company_address: '', company_phone: '', company_email: '', currency: 'AUD', company_logo_url: null }],
-  })
+    app_settings: [{ id: 1, company_name: 'Test Co', company_address: '', company_phone: '', company_email: '', currency: 'AUD', company_logo_url: null }],
+  }, failReads)
 }
 
 const summary = (lines: Array<{ productSku: string; ordered: number; picked: number }>) =>
@@ -100,6 +102,35 @@ describe('loadOrderForDoc for one warehouse', () => {
 
     expect(summary(w1.lines)).toEqual(['P1 3/3'])
     expect(summary(w2.lines)).toEqual(['P3 2/2'])
+  })
+
+  it('counts a pick recorded at the warehouse row itself', async () => {
+    // A pick with no bin given is recorded at the warehouse (record-pick defaults it).
+    const admin = orderWithPicks([pick(1, 2, W1), pick(1, 1, BIN_A)])
+
+    const data = await loadOrderForDoc(admin, 'ORD-1', W1)
+
+    expect(summary(data.lines)).toEqual(['P1 3/3'])
+  })
+
+  it('resolves each location once, and leaves out one that has no warehouse', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const ORPHAN = 999
+    const admin = orderWithPicks([pick(1, 1, BIN_A), pick(1, 2, BIN_A), pick(2, 1, ORPHAN)])
+
+    const data = await loadOrderForDoc(admin, 'ORD-1', W1)
+
+    expect(summary(data.lines)).toEqual(['P1 3/3'])
+    const resolved = admin.rpc.mock.calls.filter(([name]: [string]) => name === 'inv_root_warehouse')
+    expect(resolved.map(([, args]: [string, any]) => args.p_location_id).sort()).toEqual([BIN_A, ORPHAN])
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(`${ORPHAN}`))
+    warn.mockRestore()
+  })
+
+  it('fails rather than shows nothing shipped when the picks cannot be read', async () => {
+    const admin = orderWithPicks([pick(1, 3, BIN_A)], ['pick_progress'])
+
+    await expect(loadOrderForDoc(admin, 'ORD-1', W1)).rejects.toThrow('pick_progress read failed')
   })
 })
 

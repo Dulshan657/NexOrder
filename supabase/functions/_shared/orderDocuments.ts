@@ -44,10 +44,11 @@ export interface OrderDocData {
 // ── Data loading ──────────────────────────────────────────────────
 
 /**
- * The picks made inside one warehouse. A pick is recorded at the bin it came
- * from, never at the warehouse row, so each distinct bin is resolved to its
- * warehouse with inv_root_warehouse (00040) — the same resolution fulfilment uses.
- * A bin that cannot be resolved is left out rather than guessed. (NX-0051)
+ * The picks made inside one warehouse. A pick is usually recorded at the bin it
+ * came from (and sometimes at the warehouse row itself, when no bin was given),
+ * so each distinct location is resolved to its warehouse with inv_root_warehouse
+ * (00040) — the same rule inv_warehouse_pick_complete uses. A location that
+ * cannot be resolved is left out rather than guessed, and logged. (NX-0051)
  */
 async function picksInWarehouse(
   admin: SupabaseClient,
@@ -63,6 +64,9 @@ async function picksInWarehouse(
     }),
   )
   const rootOf = new Map(roots)
+  for (const [id, root] of roots) {
+    if (root == null) console.warn(`[orderDocuments] pick location ${id} has no warehouse; left off the advice`)
+  }
   return picks.filter((p) => rootOf.get(Number(p.location_id)) === warehouseId)
 }
 
@@ -91,10 +95,12 @@ export async function loadOrderForDoc(
   // Picked quantities per line (for dispatch advice + pick-progress display).
   // When locationId is given (a per-warehouse dispatch advice), restrict to that
   // site's picks so the document shows only that warehouse's shipped portion.
-  const { data: allPicks } = await admin
+  const { data: allPicks, error: picksError } = await admin
     .from('pick_progress')
     .select('order_item_id, picked_qty, location_id, batch_id, locations(code), batches(lot_code)')
     .eq('order_id', orderId)
+  // A failed read must not become a document that says nothing was shipped.
+  if (picksError) throw new EdgeFunctionError('INTERNAL', picksError.message)
   const picks = locationId == null
     ? ((allPicks ?? []) as any[])
     : await picksInWarehouse(admin, (allPicks ?? []) as any[], locationId)
