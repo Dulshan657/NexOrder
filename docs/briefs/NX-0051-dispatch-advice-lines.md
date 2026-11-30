@@ -55,7 +55,7 @@ No migration, no new RPC, no change to `update-order-status`, and no UI change.
 | A1 | claimed | `loadOrderForDoc for one warehouse > lists lines picked at bins inside the warehouse`: on base it gets `[]` (the reported empty advice); it passes on the tip | |
 | A2 | claimed | `loadOrderForDoc for one warehouse > leaves out picks made in another warehouse`: on base it gets `[]`; it passes on the tip | |
 | A3 | claimed | `loadOrderForDoc for the whole order > lists every line with what was picked anywhere (unchanged by NX-0051)`: passes on base and tip | Regression test, not fail-first by design |
-| A4 | not-claimed | — | To be done after merge: deploy:dev, dispatch an order picked at a bin, open its advice from Documents |
+| A4 | claimed | After merge (`c28d9e2`, recorded by NX-0052): on dev, order ORD-1790656738802 was picked at bin MAIN-F01-L01 and dispatched. Its automatic advice (order_documents #43, at warehouse MAIN) lists AYM-SAU-018, ordered 1 and shipped 1, "1 line(s) · 1 unit(s)" | Also walked on the tenant after release `rel-2026-11-30`: an imported order was picked at two bins, and its advice lists both lines |
 
 Also in this branch, after an independent review:
 - A failed `pick_progress` read now throws instead of being read as "nothing picked". This applies to the whole-order load too, so the Dispatch advice button and the pick slip now return an error rather than a misleading document.
