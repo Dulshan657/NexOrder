@@ -31,3 +31,11 @@ Nothing above NX-0051's `## FINAL` is touched. That part is the approved contrac
 - Any code change.
 
 ## FINAL
+
+| Acceptance | Status | Evidence | Note |
+|---|---|---|---|
+| A1 | claimed | The diff of `docs/briefs/NX-0051-dispatch-advice-lines.md` changes only its FINAL: the A4 row is `claimed` with the dev and tenant walks | Docs only, so there is no fail-first test |
+
+### Not claimed
+
+- The walks are recorded as observed in the browser. No automated test covers the deployed advice.
