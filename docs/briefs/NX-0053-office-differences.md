@@ -47,3 +47,21 @@ No migration and no grant change. Both tables stay service-role only. The column
 - A Warehouse-role view.
 
 ## FINAL
+
+| Acceptance | Status | Evidence | Note |
+|---|---|---|---|
+| A1 | claimed | `toOfficeDifferences > describes a short pick, an unrecorded pick and an invoice change, and splits To do from Done` fails on base (module absent) and passes on the tip | |
+| A2 | claimed | `resolveOfficeDifference > marks an open pick difference done with who and a note, and refuses one already done` and `… > marks a flagged invoice done, and refuses one with nothing flagged`; plus `… > refuses an item that changed after the list was loaded` | After review, an invoice takes no note (there is no column for one; it would only reach the audit row). Resolve also carries what was shown (`seen`) and refuses with CONFLICT if the row changed since |
+| A3 | claimed | `listOfficeDifferences > joins order, customer, product and bin, and leaves out rows done over 30 days ago` | |
+| A4 | claimed | `OfficeDifferencesView > marks a row done and moves it to Done` | Each Mark done button names its reference and kind |
+| A5 | claimed | `check:edge-types` 94 clean. On dev as Admin, the menu shows "Differences", and the page loaded from list-office-differences | A Manager login and a Warehouse refusal were not walked |
+| A6 | claimed | Deployed to dev from the branch tip (frontend version VERIFIED, plus both functions). Made-up dev invoice DEVTEST-0053: one line finished short, then a changed copy uploaded. Differences showed "Short: ordered 1, shipped 0" with "Recount MAIN-F04-R11", and "Coconut Milk 140ml: 1 → 2". Both were marked done: pick_differences #145 resolved with its note, qb_invoice_imports.flag_resolved_at set, and two audit events | The walk was on the branch build, before merge; dev is redeployed from main after merge |
+
+### Not claimed
+
+- The PostgREST filters (`or`, `not … is null`, jsonb `eq`) are unit-tested against a fake client. They were exercised for real only by the dev walk.
+- The lists are unpaged. Supabase's default row cap would drop the oldest To do rows first past about 1,000 open items.
+- A later upload that matches the order again clears a resolved flag (existing import behaviour), so that item leaves Done early. Its audit event remains.
+- An invoice's date is when it was first imported, not when it was flagged: there is no flagged-at column.
+- Not walked: a Manager login, or a Warehouse user being refused.
+- No tenant release. Releasing waits for the owner.

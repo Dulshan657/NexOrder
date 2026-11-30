@@ -52,7 +52,7 @@ describe('OfficeDifferencesView', () => {
     expect(screen.getByText('Harbour Bistro')).toBeTruthy()
     expect(screen.getByText(/Recount B-1-10-L2/)).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: /mark INV-2 done/i }))
+    fireEvent.click(screen.getByRole('button', { name: /mark INV-2 pick difference done/i }))
     fireEvent.change(screen.getByLabelText(/note/i), { target: { value: 'Credit raised' } })
     fireEvent.click(screen.getByRole('button', { name: /confirm/i }))
 

@@ -120,7 +120,7 @@ const DifferenceCard: React.FC<{ row: OfficeRow; canResolve: boolean }> = ({ row
           <button
             type="button"
             onClick={() => setResolving(true)}
-            aria-label={`Mark ${row.reference} done`}
+            aria-label={`Mark ${row.reference} ${row.kind === 'pick' ? 'pick difference' : 'invoice change'} done`}
             className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg border border-stone-200 text-stone-700 hover:bg-stone-50"
           >
             <ClipboardCheck className="w-4 h-4" aria-hidden="true" />
