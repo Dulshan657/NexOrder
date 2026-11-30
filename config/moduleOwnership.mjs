@@ -127,6 +127,8 @@ export const FUNCTION_MODULES = {
   'complete-putaway': 'inventory_dispatch',
   'report-wrong-product': 'inventory_dispatch',
   'resolve-label-mismatch': 'inventory_dispatch',
+  'list-office-differences': 'inventory_dispatch',
+  'resolve-office-difference': 'inventory_dispatch',
   'complete-replenishment': 'inventory_dispatch',
   'confirm-label-print': 'inventory_dispatch',
   'count-bin': 'inventory_dispatch',
