@@ -62,6 +62,8 @@ Also in this branch, after an independent review:
 - A pick location with no warehouse is logged and left out.
 - Tests cover a pick recorded at the warehouse row itself, one `inv_root_warehouse` call per distinct location, and the failed read.
 
+CI's root `tsc` now reaches `orderDocuments.ts` through the new test, so `types/deno-remote.d.ts` gains a declaration for the `pdf-lib` URL. The wildcard shim could not supply `PDFFont` as a type; `pdf-lib` is not a Node dependency, so it cannot be aliased.
+
 Checks on the tip:
 - the full unit suite: 490 files and 7,170 tests passed before the follow-ups; the file's 6 tests pass after them;
 - `check:edge-types`: 92 functions clean.
