@@ -52,11 +52,11 @@ describe('OfficeDifferencesView', () => {
     expect(screen.getByText('Harbour Bistro')).toBeTruthy()
     expect(screen.getByText(/Recount B-1-10-L2/)).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: /mark done/i }))
+    fireEvent.click(screen.getByRole('button', { name: /mark INV-2 done/i }))
     fireEvent.change(screen.getByLabelText(/note/i), { target: { value: 'Credit raised' } })
     fireEvent.click(screen.getByRole('button', { name: /confirm/i }))
 
-    await waitFor(() => expect(resolveOfficeDifference).toHaveBeenCalledWith({ kind: 'pick', id: 1, note: 'Credit raised' }))
+    await waitFor(() => expect(resolveOfficeDifference).toHaveBeenCalledWith({ kind: 'pick', id: 1, seen: { pickedQty: 1, unrecordedQtyBase: 0 }, note: 'Credit raised' }))
     await waitFor(() => expect(screen.queryByText('Short: ordered 3, shipped 1')).toBeNull())
 
     fireEvent.click(screen.getByRole('button', { name: /^done/i }))

@@ -1,10 +1,13 @@
 // Edge Function: resolve-office-difference (NX-0053)
 //
-// POST { kind: 'pick', id: number, note? } | { kind: 'invoice', id: string, note? } -> { ok: true }
+// POST { kind: 'pick', id: number, seen: { pickedQty, unrecordedQtyBase }, note? }
+//    | { kind: 'invoice', id: string, seen: { changeKey } }  -> { ok: true }
 //
 // An Admin or Manager marks a pick difference or a changed invoice as dealt with.
 // Nothing about stock or the order changes. An item already done, or missing,
-// answers CONFLICT. The resolve is audit-logged.
+// answers CONFLICT, and so does one that changed since the list was loaded (`seen`
+// no longer matches). An invoice takes no note: there is no column for one. The
+// resolve is audit-logged.
 
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.103.0'
@@ -18,10 +21,19 @@ import { resolveOfficeDifference } from '../_shared/officeDifferences.ts'
 
 const ALLOWED: ReadonlyArray<UserRole> = ['Admin', 'Manager']
 
-const note = z.string().max(500).optional()
+const qty = z.number().finite().min(0)
 const inputSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('pick'), id: z.number().int().positive(), note }),
-  z.object({ kind: z.literal('invoice'), id: z.string().trim().min(1).max(100), note }),
+  z.object({
+    kind: z.literal('pick'),
+    id: z.number().int().positive(),
+    seen: z.object({ pickedQty: qty, unrecordedQtyBase: qty }).strict(),
+    note: z.string().max(500).optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('invoice'),
+    id: z.string().trim().min(1).max(100),
+    seen: z.object({ changeKey: z.string().min(1).max(100_000) }).strict(),
+  }).strict(),
 ])
 
 serve(async (req: Request) => {

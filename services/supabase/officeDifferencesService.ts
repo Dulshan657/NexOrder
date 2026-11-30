@@ -9,9 +9,8 @@ export async function getOfficeDifferences(): Promise<OfficeDifferencesPayload> 
   return { picks: data?.picks ?? [], invoices: data?.invoices ?? [] }
 }
 
-export type ResolveOfficeDifferenceInput =
-  | { kind: 'pick'; id: number; note?: string }
-  | { kind: 'invoice'; id: string; note?: string }
+export type { ResolveInput as ResolveOfficeDifferenceInput } from '@/lib/officeDifferences'
+import type { ResolveInput as ResolveOfficeDifferenceInput } from '@/lib/officeDifferences'
 
 /** NX-0053: the office marks one item as dealt with. */
 export async function resolveOfficeDifference(input: ResolveOfficeDifferenceInput): Promise<void> {

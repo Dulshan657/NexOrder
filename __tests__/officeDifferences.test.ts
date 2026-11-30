@@ -25,7 +25,8 @@ function fakeAdmin(tables: Record<string, Row[]>) {
       select: () => q,
       order: () => q,
       limit: () => q,
-      eq: (c: string, v: unknown) => (preds.push((r) => r[c] === v), q),
+      // A jsonb column is matched by its JSON text, as PostgREST does.
+      eq: (c: string, v: unknown) => (preds.push((r) => (r[c] !== null && typeof r[c] === 'object' ? JSON.stringify(r[c]) === v : r[c] === v)), q),
       is: (c: string, v: null) => (preds.push((r) => (r[c] ?? null) === v), q),
       not: (c: string, op: string, v: null) => (preds.push((r) => (r[c] ?? null) !== v), q),
       in: (c: string, vs: unknown[]) => (preds.push((r) => vs.includes(r[c])), q),
@@ -93,7 +94,7 @@ describe('toOfficeDifferences', () => {
         { id: 3, orderId: 'QB-INV-2', invoiceNumber: 'INV-2', customer: 'Harbour Bistro', productSku: 'URCP200', productName: 'Chilli Powder 200g', kind: 'short', orderedQty: 1, pickedQty: 0, unrecordedQtyBase: 0, recountNeeded: false, binCode: null, note: 'Credit raised', createdAt: DAYS(9), resolvedAt: DAYS(5) },
       ],
       invoices: [
-        { invoiceNumber: 'INV-3', orderId: 'QB-INV-3', customer: 'Corner Cafe', importedAt: DAYS(3), resolvedAt: null,
+        { invoiceNumber: 'INV-3', orderId: 'QB-INV-3', customer: 'Corner Cafe', importedAt: DAYS(3), resolvedAt: null, changeKey: 'k3',
           differences: [
             { kind: 'altered', productId: 330, qbProductName: 'QB Chutney', productName: 'Mango Chutney 450g', from: { quantity: 1, unitPrice: 111.6 }, to: { quantity: 2, unitPrice: 111.6 } },
             { kind: 'altered', productId: 259, qbProductName: 'QB Chilli', productName: 'Chilli Powder 200g', from: { quantity: 1, unitPrice: 140 }, to: { quantity: 1, unitPrice: 150 } },
@@ -128,16 +129,17 @@ describe('resolveOfficeDifference', () => {
     const tables = tablesFixture()
     const { client } = fakeAdmin(tables)
 
-    await resolveOfficeDifference(client, { kind: 'pick', id: 1, note: 'Credit raised in QB' }, ACTOR, NOW)
+    const seen = { pickedQty: 1, unrecordedQtyBase: 0 }
+    await resolveOfficeDifference(client, { kind: 'pick', id: 1, seen, note: 'Credit raised in QB' }, ACTOR, NOW)
 
     const row = tables.pick_differences[0]
     expect(row.resolved_at).toBe(NOW.toISOString())
     expect(row.resolved_by).toBe('u1')
     expect(row.note).toBe('Credit raised in QB')
     expect(tables.pick_differences[1].resolved_at).toBeNull()
-    await expect(resolveOfficeDifference(client, { kind: 'pick', id: 1 }, ACTOR, NOW))
+    await expect(resolveOfficeDifference(client, { kind: 'pick', id: 1, seen }, ACTOR, NOW))
       .rejects.toMatchObject({ code: 'CONFLICT' })
-    await expect(resolveOfficeDifference(client, { kind: 'pick', id: 999 }, ACTOR, NOW))
+    await expect(resolveOfficeDifference(client, { kind: 'pick', id: 999, seen }, ACTOR, NOW))
       .rejects.toMatchObject({ code: 'CONFLICT' })
   })
 
@@ -145,15 +147,34 @@ describe('resolveOfficeDifference', () => {
     const tables = tablesFixture()
     const { client, writes } = fakeAdmin(tables)
 
-    await resolveOfficeDifference(client, { kind: 'invoice', id: 'INV-3' }, ACTOR, NOW)
+    const { invoices } = await listOfficeDifferences(client, NOW)
+    const seen = { changeKey: invoices[0].changeKey }
+    await resolveOfficeDifference(client, { kind: 'invoice', id: 'INV-3', seen }, ACTOR, NOW)
 
     expect(tables.qb_invoice_imports[0].flag_resolved_at).toBe(NOW.toISOString())
     expect(tables.qb_invoice_imports[0].flagged_change).not.toBeNull()
     expect(writes.some((w) => w.table === 'audit_events' && w.values.resource === 'qb_invoice_flag')).toBe(true)
-    await expect(resolveOfficeDifference(client, { kind: 'invoice', id: 'INV-4' }, ACTOR, NOW))
+    await expect(resolveOfficeDifference(client, { kind: 'invoice', id: 'INV-4', seen }, ACTOR, NOW))
       .rejects.toMatchObject({ code: 'CONFLICT' })
-    await expect(resolveOfficeDifference(client, { kind: 'invoice', id: 'INV-3' }, ACTOR, NOW))
+    await expect(resolveOfficeDifference(client, { kind: 'invoice', id: 'INV-3', seen }, ACTOR, NOW))
       .rejects.toMatchObject({ code: 'CONFLICT' })
+  })
+
+  it('refuses an item that changed after the list was loaded', async () => {
+    const tables = tablesFixture()
+    const { client } = fakeAdmin(tables)
+    const { picks, invoices } = await listOfficeDifferences(client, NOW)
+
+    // A further over-pick grows the row; a re-upload replaces the invoice's change.
+    tables.pick_differences[1].unrecorded_qty_base = 9
+    tables.qb_invoice_imports[0].flagged_change = [{ kind: 'customer', fromHorecaId: 1, toHorecaId: 2 }] as any
+
+    await expect(resolveOfficeDifference(client, { kind: 'pick', id: 2, seen: { pickedQty: picks[1].pickedQty, unrecordedQtyBase: picks[1].unrecordedQtyBase } }, ACTOR, NOW))
+      .rejects.toMatchObject({ code: 'CONFLICT', message: expect.stringMatching(/changed/) })
+    await expect(resolveOfficeDifference(client, { kind: 'invoice', id: 'INV-3', seen: { changeKey: invoices[0].changeKey } }, ACTOR, NOW))
+      .rejects.toMatchObject({ code: 'CONFLICT', message: expect.stringMatching(/changed/) })
+    expect(tables.pick_differences[1].resolved_at).toBeNull()
+    expect(tables.qb_invoice_imports[0].flag_resolved_at).toBeNull()
   })
 })
 

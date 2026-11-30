@@ -62,6 +62,8 @@ export interface InvoiceFlagItem {
   orderId: string
   customer: string
   differences: InvoiceChange[]
+  /** Fingerprint of the stored change, sent back on resolve so a newer change is not marked done unseen. */
+  changeKey: string
   importedAt: string
   resolvedAt: string | null
 }
@@ -71,14 +73,32 @@ export interface OfficeDifferencesPayload {
   invoices: InvoiceFlagItem[]
 }
 
+/**
+ * What the office resolves, with what it was shown. A pick row can grow (a further
+ * over-pick adds to it and reopens it) and an invoice flag can be replaced by a newer
+ * change, so the resolve only lands when the row still matches what was on screen.
+ * An invoice takes no note: qb_invoice_imports has no column for one.
+ */
 export type ResolveInput =
-  | { kind: 'pick'; id: number; note?: string }
-  | { kind: 'invoice'; id: string; note?: string }
+  | { kind: 'pick'; id: number; seen: { pickedQty: number; unrecordedQtyBase: number }; note?: string }
+  | { kind: 'invoice'; id: string; seen: { changeKey: string } }
 
 /** Done items stay on the list this long, so the office can see what was dealt with. */
 export const DONE_KEPT_DAYS = 30
 
 const ALREADY_DONE = 'That item is already done, or no longer exists.'
+const CHANGED = 'That item changed since the list was loaded. Reload and check it again.'
+
+/** JSON with object keys sorted, so the same change always gives the same key. */
+export function changeKeyOf(value: unknown): string {
+  const norm = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(norm)
+      : v && typeof v === 'object'
+        ? Object.fromEntries(Object.keys(v as object).sort().map((k) => [k, norm((v as any)[k])]))
+        : v
+  return JSON.stringify(norm(value ?? null))
+}
 
 function check<T>(res: { data: T | null; error: any }, what: string): T {
   if (res.error) {
@@ -157,11 +177,17 @@ export async function listOfficeDifferences(admin: any, now: Date = new Date()):
         ? { ...c, productName: products.get(Number(c.productId)).name }
         : c,
     ),
+    changeKey: changeKeyOf(f.flagged_change),
     importedAt: f.imported_at,
     resolvedAt: f.flag_resolved_at ?? null,
   }))
 
   return { picks, invoices }
+}
+
+function failResolve(error: unknown): never {
+  console.error('[officeDifferences] resolve failed', error)
+  throw new EdgeFunctionError('INTERNAL', 'Could not mark it done, try again.')
 }
 
 export async function resolveOfficeDifference(
@@ -171,25 +197,44 @@ export async function resolveOfficeDifference(
   now: Date = new Date(),
 ): Promise<void> {
   const at = now.toISOString()
-  const note = input.note?.trim() || undefined
+  const note = input.kind === 'pick' ? input.note?.trim() || undefined : undefined
 
-  const res = input.kind === 'pick'
-    ? await admin.from('pick_differences')
-        .update({ resolved_at: at, resolved_by: actor.userId, ...(note ? { note } : {}) })
-        .eq('id', input.id)
-        .is('resolved_at', null)
-        .select('id')
-    : await admin.from('qb_invoice_imports')
-        .update({ flag_resolved_at: at })
-        .eq('invoice_number', input.id)
-        .not('flagged_change', 'is', null)
-        .is('flag_resolved_at', null)
-        .select('invoice_number')
-  if (res.error) {
-    console.error('[officeDifferences] resolve failed', res.error)
-    throw new EdgeFunctionError('INTERNAL', 'Could not mark it done, try again.')
+  if (input.kind === 'pick') {
+    const res = await admin.from('pick_differences')
+      .update({ resolved_at: at, resolved_by: actor.userId, ...(note ? { note } : {}) })
+      .eq('id', input.id)
+      .is('resolved_at', null)
+      .eq('picked_qty', input.seen.pickedQty)
+      .eq('unrecorded_qty_base', input.seen.unrecordedQtyBase)
+      .select('id')
+    if (res.error) failResolve(res.error)
+    if (!res.data || res.data.length === 0) {
+      const open = await admin.from('pick_differences').select('id').eq('id', input.id).is('resolved_at', null)
+      throw new EdgeFunctionError('CONFLICT', open.data?.length ? CHANGED : ALREADY_DONE)
+    }
+  } else {
+    const cur = await admin.from('qb_invoice_imports')
+      .select('invoice_number, flagged_change')
+      .eq('invoice_number', input.id)
+      .not('flagged_change', 'is', null)
+      .is('flag_resolved_at', null)
+    if (cur.error) failResolve(cur.error)
+    const row = (cur.data ?? [])[0]
+    if (!row) throw new EdgeFunctionError('CONFLICT', ALREADY_DONE)
+    const key = changeKeyOf(row.flagged_change)
+    if (key !== input.seen.changeKey) throw new EdgeFunctionError('CONFLICT', CHANGED)
+    // Matched on the change itself too, so a change written between the read and
+    // this update is not marked done.
+    const res = await admin.from('qb_invoice_imports')
+      .update({ flag_resolved_at: at })
+      .eq('invoice_number', input.id)
+      // jsonb equality: PostgREST compares the column with this JSON text cast to jsonb.
+      .eq('flagged_change', JSON.stringify(row.flagged_change))
+      .is('flag_resolved_at', null)
+      .select('invoice_number')
+    if (res.error) failResolve(res.error)
+    if (!res.data || res.data.length === 0) throw new EdgeFunctionError('CONFLICT', CHANGED)
   }
-  if (!res.data || res.data.length === 0) throw new EdgeFunctionError('CONFLICT', ALREADY_DONE)
 
   await logAuditEvent(admin, {
     actorId: actor.userId,

@@ -13,15 +13,16 @@ import type {
   InvoiceFlagItem,
   OfficeDifferencesPayload,
   PickDifferenceItem,
+  ResolveInput,
 } from '../supabase/functions/_shared/officeDifferences'
 
-export type { InvoiceChange, InvoiceFlagItem, OfficeDifferencesPayload, PickDifferenceItem }
+export type { InvoiceChange, InvoiceFlagItem, OfficeDifferencesPayload, PickDifferenceItem, ResolveInput }
 
 export interface OfficeRow {
   key: string
   kind: 'pick' | 'invoice'
-  /** What resolve-office-difference takes: a pick_differences id, or an invoice number. */
-  id: number | string
+  /** What resolve-office-difference takes, without the note: the id and what was shown. */
+  resolve: ResolveInput
   /** The invoice number when there is one, else the order id. */
   reference: string
   customer: string
@@ -65,7 +66,7 @@ function pickRow(p: PickDifferenceItem): OfficeRow {
   return {
     key: `pick-${p.id}`,
     kind: 'pick',
-    id: p.id,
+    resolve: { kind: 'pick', id: p.id, seen: { pickedQty: p.pickedQty, unrecordedQtyBase: p.unrecordedQtyBase } },
     reference: p.invoiceNumber ?? p.orderId,
     customer: p.customer,
     product: `${p.productSku} · ${p.productName}`,
@@ -81,7 +82,7 @@ function invoiceRow(f: InvoiceFlagItem): OfficeRow {
   return {
     key: `invoice-${f.invoiceNumber}`,
     kind: 'invoice',
-    id: f.invoiceNumber,
+    resolve: { kind: 'invoice', id: f.invoiceNumber, seen: { changeKey: f.changeKey } },
     reference: f.invoiceNumber,
     customer: f.customer,
     product: null,
