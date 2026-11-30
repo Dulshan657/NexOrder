@@ -128,9 +128,10 @@ export const LOCKED_TABLES = [
   // from PUBLIC/anon/authenticated and no policies. The Edge Function arrives with
   // the later upload brief; nothing calls the transactions yet.
   { table: 'qb_product_map', fn: 'import-qb-invoices', migration: '00139' },
-  { table: 'qb_invoice_imports', fn: 'import-qb-invoices / list-office-differences / resolve-office-difference', migration: '00139' },
+  { table: 'qb_invoice_imports', fn: 'import-qb-invoices', migration: '00139' },
   // Differences found while picking an imported order (00140). Service role only:
   // created with REVOKE ALL from PUBLIC/anon/authenticated and no policies. The office
-  // reads and resolves them through list-office-differences / resolve-office-difference (NX-0053).
-  { table: 'pick_differences', fn: 'record-short-pick / record-pick / list-office-differences / resolve-office-difference', migration: '00140' },
+  // reads and resolves them, and qb_invoice_imports flags, through list-office-differences /
+  // resolve-office-difference (NX-0053).
+  { table: 'pick_differences', fn: 'record-short-pick / record-pick', migration: '00140' },
 ]
