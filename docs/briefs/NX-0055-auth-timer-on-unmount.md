@@ -35,3 +35,15 @@ The same leak exists in the app, though there it is harmless: an unmounted provi
 - `vitest.config.ts`, and `dangerouslyIgnoreUnhandledErrors`. The fix is in the code, not the runner.
 
 ## FINAL
+
+| Acceptance | Status | Evidence | Note |
+|---|---|---|---|
+| A1 | claimed | `AuthProvider > never loads a profile after it has unmounted` fails on base (the profile query was called 4 times, by timers left from earlier tests) and passes on the tip | |
+| A2 | not-claimed | | The error was intermittent: 3 of 5 recent PR runs failed. Only the CI runs on this PR and the ones after it can show it has gone |
+
+Full suite on the tip: 497 files, 7207 tests passed, with no unhandled errors. `npx tsc --noEmit` is clean.
+
+### Not claimed
+
+- Other test files that render without `cleanup` were not swept. Only this file was attributed in the CI failures.
+- No browser check. The app behaviour on sign-in, sign-out and user switch is unchanged by construction: the timer's body is the same, and it is only cancelled on unmount.
