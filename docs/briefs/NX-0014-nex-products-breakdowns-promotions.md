@@ -101,7 +101,7 @@ shows the effect.
 | A7 | claimed | `get_promotions > lists only promotions active now, with what they cover`, `toolsForRole > offers get_promotions only with the promotions module` (check:brief) | Live: the four promotions running on dev, each with its discount and who it is for |
 | A8 | claimed | `buildInstructions > sends product questions through find_product`, `> answers what drove a change from the breakdown drivers` (check:brief) | |
 | A9 | claimed | `golden questions > answers what NX-0012 had to refuse` (check:brief) | 36 cases |
-| A10 | claimed | Golden run on dev, 2026-11-04, build 68d3498 (this branch plus NX-0013 and NX-0011), voice-session deployed from it: **35/36** as scored live, **36/36** re-scored after 1745206 | The one live failure was the scorer, not Nex: "Executive Heating and Cooling" for "Executive Heating & Cooling". All seven converted cases pass, and `admin-top-rep-last-month` says Charlie Brown, $2,463, as SQL does |
+| A10 | not-claimed | Golden run on dev, 2026-11-04, build 68d3498 (this branch plus NX-0013 and NX-0011), voice-session deployed from it: **35/36** as scored live, **36/36** re-scored after 1745206 (the scorer was loosened after the run, see Not claimed). `admin-top-rep-last-month` says Charlie Brown, $2,463, as SQL does | Not met as approved. Only six of the seven converted cases were actually checked: `admin-best-category` scored as passing because its list was empty, so nothing was checked. `admin-customers-drove-change` ran on an empty month, so its drivers are every customer down to zero. No score on the unchanged cases alone was recorded, so "at least NX-0012's 33/34" is not shown. Corrected at gate on 2026-12-02; the row previously read `claimed` |
 | A11 | not-claimed | | Not merged. Dev serves the local combined build 68d3498 |
 
 ### Not claimed
@@ -111,4 +111,4 @@ shows the effect.
 - **Two Receive Stock UI tests timed out (about 5.5 s) in one full-suite run** while a browser run shared the machine. That file passes alone (10/10). It is unrelated to this change, and not listed as a known flake.
 - **`isPromotionActive` compares UTC dates.** Reused as-is so Nex agrees with the Shop; around Sydney midnight both can be a day out.
 - **Nothing was tried by voice**, only typed. NX-0009's spec covers the spoken path for the sales summary only.
-- **Stacked on #29.** It cannot merge before #29 does.
+- **Was stacked on #29.** #29 merged on 2026-12-02 (b512903), so this PR now targets main.
