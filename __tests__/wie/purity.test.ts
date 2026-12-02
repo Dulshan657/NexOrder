@@ -10,7 +10,7 @@ import { join } from 'node:path'
 // the moment an impurity sneaks in.
 
 const SHARED_DIR = join(__dirname, '..', '..', 'supabase', 'functions', '_shared')
-const PURE_DIRS = ['wie', 'floorplan', 'voice']
+const PURE_DIRS = ['wie', 'floorplan', 'voice', 'accountingExport']
 
 function pureFiles(): Array<{ dir: string; file: string }> {
   return PURE_DIRS.flatMap((dir) =>

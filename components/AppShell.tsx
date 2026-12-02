@@ -158,6 +158,7 @@ import type { OrderingTabKey } from './OrderingTabBar';
 import {
     LayoutDashboard,
     ShoppingCart,
+    FileSpreadsheet,
     ShoppingBag,
     History,
     X,
@@ -753,6 +754,15 @@ const AppShellInner: React.FC<AppShellInnerProps> = ({
             Order Import
         </SidebarNavItem>
     );
+    const adminAccountingExportNavButton = (
+        <SidebarNavItem
+            icon={FileSpreadsheet}
+            active={adminView === 'Accounting Export'}
+            onClick={() => { setAdminView('Accounting Export'); setIsSidebarOpen(false); }}
+        >
+            {ADMIN_TAB_LABELS['Accounting Export']}
+        </SidebarNavItem>
+    );
     const adminPoInboxNavButton = (
         <SidebarNavItem
             icon={Inbox}
@@ -1039,6 +1049,7 @@ const AppShellInner: React.FC<AppShellInnerProps> = ({
                                     {MODULE_SHOP && !demoPersona?.hideShop && adminShopNavButton}
                                     {MODULE_SALES_ORDERS && adminNewOrderNavButton}
                                     {MODULE_SALES_ORDERS && !demoPersona?.leadWithPoInbox && adminOrderImportNavButton}
+                                    {MODULE_SALES_ORDERS && adminAccountingExportNavButton}
                                     {MODULE_PO_INBOX && !demoPersona?.leadWithPoInbox && adminPoInboxNavButton}
                                     {MODULE_INVOICING && (
                                     <SidebarNavItem

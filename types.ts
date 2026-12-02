@@ -75,6 +75,10 @@ export interface Product {
      *  column existed has none, and undefined is the honest value for
      *  "unbranded" — never '', which a slotting rule condition could match. */
     brand?: string;
+    /** GST treatment for the accounting export (mig 00148, NX-0040). Prices are
+     *  ex-GST; the accounting system applies tax from this. Undefined on a row
+     *  read before the column existed; the database default is 'GST'. */
+    taxCode?: 'GST' | 'GST Free';
     inventory: number; // on-hand cache (SUM of inventory_balances.on_hand) — physical stock
     available: number; // reservable cache (SUM of inventory_balances.available = on_hand − allocated)
     imageUrl?: string;

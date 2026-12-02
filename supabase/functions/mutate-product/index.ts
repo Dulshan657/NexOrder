@@ -127,6 +127,9 @@ const productBodySchema = z.object({
   // customer SELECT policy on `products` filters on is_active, so a false here
   // hides the row from HoReCa logins entirely while staff still see it.
   is_active: z.boolean().optional(),
+  // GST treatment for the accounting export (mig 00148, NX-0040). Mirrors the
+  // column's CHECK; omitted on create, the column defaults to 'GST'.
+  tax_code: z.enum(['GST', 'GST Free']).optional(),
   // inventory intentionally excluded
 })
 

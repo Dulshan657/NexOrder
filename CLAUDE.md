@@ -485,6 +485,7 @@ All privileged writes route through `supabase/functions/<name>/index.ts`. Direct
 | `horeca_addresses` | `mutate-horeca-address` | Admin, Manager | `00018` |
 | PO Inbox tables (see above) | PO Inbox functions (see above) | Admin, Manager | `00018`–`00023` |
 | `rate_limit_counters` | `rate_limit_hit()` RPC (service_role-only) | service_role only | `00026` |
+| `accounting_export_batches`, `accounting_export_orders` (+ `products.tax_code`) | `accounting-export` (list / create_batch / download; `release` Admin only, reason mandatory); `tax_code` via `mutate-product` | Admin, Manager | `00148` |
 | `voice_sessions` | `voice-session` (`start` / `end`) | service_role only (the function allows Admin, Manager, Field Sales Rep, Office Sales Rep) | `00133` |
 | `order_drafts` (New Order drafts, shared) | `mutate-order-draft` (`upsert` / `delete`); `place-order` deletes one once its order commits | Admin, Manager (SELECT too) | `00150` |
 | `inventory_balances`, `inventory_movements` | `receive-stock`, `adjust-stock`, `transfer-stock`, `record-pick`, `decide-putaway`, `complete-putaway`, `count-bin` | Admin, Manager, Warehouse | `00027`, `00032`, `00080` (`count-bin` needs no migration) |

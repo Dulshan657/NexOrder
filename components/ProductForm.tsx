@@ -51,6 +51,7 @@ const ProductForm: React.FC<ProductFormProps> = ({ productToEdit, suppliers, cat
         cartonHeightCm: '',
         sizeFactor: '1',
         barcode: '',
+        taxCode: 'GST' as 'GST' | 'GST Free',
     });
     const fileInputRef = useRef<HTMLInputElement>(null);
     const { addToast } = useToastActions();
@@ -90,6 +91,7 @@ const ProductForm: React.FC<ProductFormProps> = ({ productToEdit, suppliers, cat
                 cartonHeightCm: productToEdit.cartonHeightCm != null ? String(productToEdit.cartonHeightCm) : '',
                 sizeFactor: productToEdit.sizeFactor != null ? String(productToEdit.sizeFactor) : '1',
                 barcode: productToEdit.barcode ?? '',
+                taxCode: productToEdit.taxCode ?? 'GST',
             });
             setExtraUoms(extraUomsFromProduct(productToEdit));
             setSupplierLinks(supplierDraftsFromProduct(productToEdit));
@@ -191,7 +193,7 @@ const ProductForm: React.FC<ProductFormProps> = ({ productToEdit, suppliers, cat
             setFormError(uomResult.error);
             return;
         }
-        const data = { ...result.data, uoms: uomResult.uoms, suppliers: linkResult.links };
+        const data = { ...result.data, taxCode: formData.taxCode, uoms: uomResult.uoms, suppliers: linkResult.links };
 
         if (productToEdit) {
             onSave({ ...productToEdit, ...data } as Product);
@@ -259,7 +261,16 @@ const ProductForm: React.FC<ProductFormProps> = ({ productToEdit, suppliers, cat
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                     <div>
                         <label htmlFor="price" className="block text-sm font-medium text-stone-700 mb-1.5">Price</label>
-                        <input type="number" name="price" id="price" value={formData.price} onChange={handleChange} required step="0.01" min="0" className={inputClasses} />
+                        <input type="number" name="price" id="price" value={formData.price} onChange={handleChange} required step="0.01" min="0" aria-describedby="price-help" className={inputClasses} />
+                        <p id="price-help" className="mt-1 text-xs text-stone-600">Ex GST.</p>
+                    </div>
+                    <div>
+                        <label htmlFor="taxCode" className="block text-sm font-medium text-stone-700 mb-1.5">GST</label>
+                        <select name="taxCode" id="taxCode" value={formData.taxCode} onChange={handleChange} aria-describedby="taxCode-help" className={inputClasses}>
+                            <option value="GST">GST applies</option>
+                            <option value="GST Free">GST free</option>
+                        </select>
+                        <p id="taxCode-help" className="mt-1 text-xs text-stone-600">Sent to your accounting system with each exported line.</p>
                     </div>
                     <div>
                         <label htmlFor="unit" className="block text-sm font-medium text-stone-700 mb-1.5">Unit</label>

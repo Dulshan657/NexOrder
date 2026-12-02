@@ -52,6 +52,8 @@ export const FUNCTION_MODULES = {
   'cancel-order': 'sales_orders',
   // QuickBooks invoices become orders here, as they do through place-order.
   'import-qb-invoices': 'sales_orders',
+  // Dispatched orders out to the accounting system as a CSV batch (NX-0040).
+  'accounting-export': 'sales_orders',
   // New Order drafts (NX-0048): saved while an order is keyed, spent by place-order.
   'mutate-order-draft': 'sales_orders',
 

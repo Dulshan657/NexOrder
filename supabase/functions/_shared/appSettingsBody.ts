@@ -45,5 +45,8 @@ export function buildSettingsDataSchema(z: typeof Zod) {
     // NX-0049: the owner's "space is unlimited for now" for putaway. Read by
     // the planner, home-bin health and wie_home_block (mig 00151).
     putaway_ignore_capacity: z.boolean().optional(),
+    // Accounting export cutover (mig 00149, NX-0040): orders dispatched before
+    // this Sydney day are never exported. NULL clears it (no limit).
+    accounting_export_since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
   })
 }

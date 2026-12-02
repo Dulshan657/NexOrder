@@ -97,6 +97,7 @@ export type Database = {
           is_active: boolean
           barcode: string | null
           size_factor: number
+          tax_code: string
           created_at: string
         }
         Insert: {
@@ -129,6 +130,7 @@ export type Database = {
           is_active?: boolean
           barcode?: string | null
           size_factor?: number
+          tax_code?: string
           created_at?: string
         }
         Update: {
@@ -161,6 +163,7 @@ export type Database = {
           is_active?: boolean
           barcode?: string | null
           size_factor?: number
+          tax_code?: string
           created_at?: string
         }
         Relationships: []
@@ -821,6 +824,7 @@ export type Database = {
           pallet_footprint_width_mm: number
           pallet_base_height_mm: number
           pallet_max_load_height_mm: number
+          accounting_export_since: string | null
           po_auto_approve_block_on_short_stock: boolean
           putaway_ignore_capacity: boolean
           po_auto_approve_block_on_sender_mismatch: boolean
@@ -845,6 +849,7 @@ export type Database = {
           pallet_footprint_width_mm?: number
           pallet_base_height_mm?: number
           pallet_max_load_height_mm?: number
+          accounting_export_since?: string | null
           po_auto_approve_block_on_short_stock?: boolean
           putaway_ignore_capacity?: boolean
           po_auto_approve_block_on_sender_mismatch?: boolean
@@ -869,6 +874,7 @@ export type Database = {
           pallet_footprint_width_mm?: number
           pallet_base_height_mm?: number
           pallet_max_load_height_mm?: number
+          accounting_export_since?: string | null
           po_auto_approve_block_on_short_stock?: boolean
           putaway_ignore_capacity?: boolean
           po_auto_approve_block_on_sender_mismatch?: boolean

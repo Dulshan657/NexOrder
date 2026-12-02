@@ -3,8 +3,10 @@ import {
   ADMIN_TABS,
   ADMIN_TAB_LABELS,
   adminTabFromSearch,
+  moduleForTab,
   parseAdminTab,
   roleCanOpenTab,
+  type AdminTab,
 } from '../lib/adminTabUrl'
 
 describe('parseAdminTab', () => {
@@ -71,6 +73,17 @@ describe('roleCanOpenTab', () => {
     expect(roleCanOpenTab('Warehouse', 'Where is it')).toBe(true)
     expect(roleCanOpenTab('Manager', 'Where is it')).toBe(true)
     expect(ADMIN_TAB_LABELS['Where is it']).toBe('Where is it?')
+  })
+
+  it('AccountingExport opens for Admin and Manager only', () => {
+    const tab = 'Accounting Export' as AdminTab
+    expect(roleCanOpenTab('Admin', tab)).toBe(true)
+    expect(roleCanOpenTab('Manager', tab)).toBe(true)
+    for (const role of ['Field Sales Rep', 'Office Sales Rep', 'Restaurant/Hotel Customer', 'Warehouse', 'QR Staff']) {
+      expect(roleCanOpenTab(role, tab), role).toBe(false)
+    }
+    // A build without sales_orders does not ship it.
+    expect(moduleForTab(tab)).toBe('sales_orders')
   })
 
   it('gives an unknown role nothing', () => {
