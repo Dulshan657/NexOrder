@@ -20,12 +20,11 @@ export const horecaKeys = {
   reps: (horecaId: number) => ['horeca-reps', horecaId] as const,
 } as const
 
+/** The customer list, for a one-off `queryClient.fetchQuery` outside a component's render. */
+export const horecasQuery = { queryKey: horecaKeys.all, queryFn: getHoReCas }
+
 export function useHoReCas({ enabled = true }: { enabled?: boolean } = {}) {
-  return useQuery({
-    queryKey: horecaKeys.all,
-    queryFn: getHoReCas,
-    enabled,
-  })
+  return useQuery({ ...horecasQuery, enabled })
 }
 
 export function useCreateHoReCa() {

@@ -98,6 +98,7 @@
     "browser-image-compression": "^2.0.2",
     "leaflet": "^1.9.4",
     "lucide-react": "^1.7.0",
+    "pdfjs-dist": "6.5.438",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
     "react-leaflet": "^5.0.0",

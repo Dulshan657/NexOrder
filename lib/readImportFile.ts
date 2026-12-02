@@ -1,9 +1,13 @@
-// An uploaded file -> the text `import-qb-invoices` parses.
+// Uploaded files -> the text `import-qb-invoices` parses.
 //
 // The server only ever reads text, so Excel becomes exactly what the same data
 // saved as CSV would be: a true date becomes YYYY-MM-DD and a number stays plain.
 // `read-excel-file` is imported only when an Excel file arrives, so it is a chunk of
 // its own that nobody else downloads.
+//
+// QuickBooks invoice PDFs (one or several) become that same CSV text: one header,
+// then every invoice's lines. A PDF that cannot be read for certain refuses the
+// whole selection, so nothing half-read is sent.
 
 import {
   MAX_IMPORT_BYTES,
@@ -11,8 +15,16 @@ import {
   QB_COLUMNS,
   countDataRows,
 } from '@/supabase/functions/_shared/qbImport/parseInvoices'
+import { readPdfTextItems, type PdfTextResult } from './pdfTextItems'
+import { invoicePdfToRows } from './qbInvoicePdf'
 
 export type ReadImportResult = { ok: true; text: string } | { ok: false; reason: string }
+
+export interface ImportReadOptions {
+  /** Every customer's name: an invoice PDF's customer is the INVOICE TO line that is one. */
+  customerNames?: readonly string[]
+  readPdf?: (data: ArrayBuffer, fileName: string) => Promise<PdfTextResult>
+}
 
 export const IMPORT_PO_TEMPLATE_FILENAME = 'import-po-template.csv'
 
@@ -90,14 +102,51 @@ function withinLimits(result: ReadImportResult): ReadImportResult {
   return rows > MAX_IMPORT_ROWS ? { ok: false, reason: tooManyRows(rows) } : result
 }
 
-export async function readImportFile(file: File): Promise<ReadImportResult> {
+const isPdf = (file: File): boolean => extensionOf(file.name) === 'pdf'
+
+async function pdfRows(file: File, options: ImportReadOptions): Promise<{ ok: true; invoiceNumber: string; rows: string[][] } | { ok: false; reason: string }> {
+  if (file.size > MAX_IMPORT_BYTES) return { ok: false, reason: `${file.name}: ${TOO_LARGE}` }
+  const data = await file.arrayBuffer().catch(() => null)
+  if (data === null) return { ok: false, reason: `We could not read ${file.name}. Check it is still there and try again.` }
+  const text = await (options.readPdf ?? readPdfTextItems)(data, file.name)
+  if (text.ok === false) return text
+  return invoicePdfToRows(file.name, text.pages, options.customerNames ?? [])
+}
+
+/** Every chosen PDF, read one at a time, as one CSV text with one header. */
+async function readPdfs(files: readonly File[], options: ImportReadOptions): Promise<ReadImportResult> {
+  const results = []
+  for (const file of files) results.push(await pdfRows(file, options))
+  const reasons = results.flatMap((result) => (result.ok ? [] : [result.reason]))
+  if (reasons.length > 0) return { ok: false, reason: reasons.join(' ') }
+  const read = results.flatMap((result) => (result.ok ? [result] : []))
+  const numbers = read.map((result) => result.invoiceNumber)
+  const repeated = numbers.find((number, index) => numbers.indexOf(number) !== index)
+  if (repeated) return { ok: false, reason: `Invoice ${repeated} was chosen more than once. Choose each invoice PDF once.` }
+  return withinLimits({ ok: true, text: excelRowsToCsv([IMPORT_PO_TEMPLATE_HEADERS, ...read.flatMap((result) => result.rows)]) })
+}
+
+export async function readImportFile(file: File, options: ImportReadOptions = {}): Promise<ReadImportResult> {
   const extension = extensionOf(file.name)
+  if (extension === 'pdf') return readPdfs([file], options)
   if (extension === 'xls') {
     return { ok: false, reason: 'Old .xls files cannot be read. Open it in Excel and save it as .xlsx or CSV.' }
   }
   if (extension !== 'csv' && extension !== 'xlsx') {
-    return { ok: false, reason: 'Choose a CSV or Excel (.xlsx) file.' }
+    return { ok: false, reason: 'Choose a CSV, Excel (.xlsx) or QuickBooks invoice PDF file.' }
   }
   if (file.size > MAX_IMPORT_BYTES) return { ok: false, reason: TOO_LARGE }
   return withinLimits(extension === 'xlsx' ? await readExcel(file) : await readCsv(file))
+}
+
+/** The files chosen together: one CSV or Excel file, or any number of invoice PDFs. */
+export async function readImportFiles(files: readonly File[], options: ImportReadOptions = {}): Promise<ReadImportResult> {
+  const pdfs = files.filter(isPdf)
+  if (files.length === 0) return { ok: false, reason: 'Choose a file to import.' }
+  if (pdfs.length > 0 && pdfs.length < files.length) {
+    return { ok: false, reason: 'Choose invoice PDFs on their own, or one CSV or Excel file, not both together.' }
+  }
+  if (pdfs.length > 0) return readPdfs(pdfs, options)
+  if (files.length > 1) return { ok: false, reason: 'Choose one CSV or Excel file at a time.' }
+  return readImportFile(files[0], options)
 }

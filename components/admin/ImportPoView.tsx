@@ -1,9 +1,11 @@
-// Upload a QuickBooks invoice export, see what it would do, then confirm.
+// Upload a QuickBooks invoice export, or the invoice PDFs themselves, see what it
+// would do, then confirm.
 //
 // The button says PO at the owner's request; the file holds customer invoices.
 // Nothing is written until Confirm. The commit sends the same text and the server
 // works everything out again, so this screen decides nothing itself.
 import React, { useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Download, FileUp } from 'lucide-react';
 import { Button, Callout, Modal } from '@/components/ui';
 import { downloadCsv } from '@/lib/csvExport';
@@ -11,9 +13,11 @@ import {
   IMPORT_PO_TEMPLATE_FILENAME,
   IMPORT_PO_TEMPLATE_HEADERS,
   IMPORT_PO_TEMPLATE_ROWS,
-  readImportFile,
+  readImportFiles,
+  type ReadImportResult,
 } from '@/lib/readImportFile';
 import { useImportPoCommit, useImportPoPreview } from '@/hooks/queries/useImportPo';
+import { horecasQuery } from '@/hooks/queries/useHoReCas';
 import type { InvoiceDifference, InvoiceVerdict, MappedLine } from '@/supabase/functions/_shared/qbImport/classifyInvoices';
 import type { QbParseError } from '@/supabase/functions/_shared/qbImport/parseInvoices';
 import type { ImportOk, InvoiceOutcome, InvoiceResult, SkippedLine } from '@/supabase/functions/_shared/qbImport/runImport';
@@ -362,26 +366,30 @@ const Results: React.FC<{ committed: ImportOk }> = ({ committed }) => {
   );
 };
 
-const FilePicker: React.FC<{ disabled: boolean; onFile: (file: File) => void }> = ({ disabled, onFile }) => (
+const PICKER_LABEL = 'Choose a CSV, Excel or PDF file';
+
+const FilePicker: React.FC<{ disabled: boolean; onFiles: (files: File[]) => void }> = ({ disabled, onFiles }) => (
   <div className="flex flex-wrap items-end justify-between gap-3">
     <div>
       <label htmlFor="import-po-file" className="flex items-center gap-2 text-sm font-medium text-stone-700 mb-1">
         <FileUp className="h-4 w-4" aria-hidden="true" />
-        Choose a CSV or Excel file
+        {PICKER_LABEL}
       </label>
       <input
         id="import-po-file"
-        aria-label="Choose a CSV or Excel file"
+        aria-label={PICKER_LABEL}
         type="file"
-        accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        multiple
+        accept=".csv,.xlsx,.pdf,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/pdf"
         disabled={disabled}
         className="block text-sm text-stone-600"
         onChange={(event) => {
-          const file = event.target.files?.[0];
-          if (file) onFile(file);
+          const files = Array.from(event.target.files ?? []);
+          if (files.length > 0) onFiles(files);
           event.target.value = '';
         }}
       />
+      <p className="mt-1 text-xs text-stone-500">Several QuickBooks invoice PDFs can be chosen at once.</p>
     </div>
     <Button
       variant="secondary"
@@ -397,6 +405,12 @@ const FilePicker: React.FC<{ disabled: boolean; onFile: (file: File) => void }> 
 const errorText = (error: unknown): string | null =>
   error ? (error instanceof Error ? error.message : 'The import could not be completed.') : null;
 
+const isPdf = (file: File): boolean => /\.pdf$/i.test(file.name);
+
+/** What the file line and Confirm call the selection. */
+const selectionName = (files: readonly File[]): string =>
+  files.length === 1 ? files[0].name : `${files.length} PDF invoices`;
+
 const toggled = (set: ReadonlySet<string>, value: string): Set<string> => {
   const next = new Set(set);
   if (!next.delete(value)) next.add(value);
@@ -404,6 +418,7 @@ const toggled = (set: ReadonlySet<string>, value: string): Set<string> => {
 };
 
 export const ImportPoView: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const queryClient = useQueryClient();
   const previewMutation = useImportPoPreview();
   const commitMutation = useImportPoCommit();
   const [csvText, setCsvText] = useState<string | null>(null);
@@ -418,7 +433,19 @@ export const ImportPoView: React.FC<{ onClose: () => void }> = ({ onClose }) => 
   const committing = commitMutation.isPending;
   const busy = reading || previewMutation.isPending || committing;
 
-  const handleFile = async (file: File) => {
+  /** An invoice PDF names its customer among other address lines, so reading one
+   *  needs the customer list. A CSV or Excel file never loads it. */
+  const readFiles = async (files: File[]): Promise<ReadImportResult> => {
+    if (!files.some(isPdf)) return readImportFiles(files);
+    try {
+      const customers = await queryClient.fetchQuery(horecasQuery);
+      return readImportFiles(files, { customerNames: customers.map((customer) => customer.name) });
+    } catch {
+      return { ok: false, reason: 'We could not load the customer list needed to read the PDFs. Try again.' };
+    }
+  };
+
+  const handleFiles = async (files: File[]) => {
     latestRead.current += 1;
     const thisRead = latestRead.current;
     previewMutation.reset();
@@ -428,7 +455,7 @@ export const ImportPoView: React.FC<{ onClose: () => void }> = ({ onClose }) => 
     setFileName(null);
     setRefusal(null);
     setReading(true);
-    const read = await readImportFile(file);
+    const read = await readFiles(files);
     // Another file was picked while this one was being read: it is the one that counts.
     if (thisRead !== latestRead.current) return;
     setReading(false);
@@ -436,7 +463,7 @@ export const ImportPoView: React.FC<{ onClose: () => void }> = ({ onClose }) => 
       setRefusal(read.reason);
       return;
     }
-    setFileName(file.name);
+    setFileName(selectionName(files));
     setCsvText(read.text);
     previewMutation.mutate(read.text);
   };
@@ -478,7 +505,7 @@ export const ImportPoView: React.FC<{ onClose: () => void }> = ({ onClose }) => 
       }
     >
       <div className="space-y-4">
-        <FilePicker disabled={busy} onFile={handleFile} />
+        <FilePicker disabled={busy} onFiles={handleFiles} />
         <p aria-live="polite" className="text-sm text-stone-500">
           {reading || previewMutation.isPending ? 'Reading the file…' : committing ? 'Importing…' : ''}
         </p>
