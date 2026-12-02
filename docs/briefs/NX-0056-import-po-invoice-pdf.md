@@ -66,3 +66,23 @@ Browser only. The PDFs become the same six-column CSV text the import already ta
 - No tenant release; that waits for the owner.
 
 ## FINAL
+
+| Acceptance | Status | Evidence | Note |
+|---|---|---|---|
+| A1 | claimed | `invoicePdfToRows > turns a two-page invoice into one row per line, skipping the header, terms and totals` fails on base (module absent) and passes on the tip | |
+| A2 | claimed | `invoicePdfToRows > refuses a line whose quantity times rate is not its amount`, `… > refuses an invoice whose lines do not add up to the subtotal`, `… > refuses a row that is only a description, and a credit note`; plus `… > refuses an invoice with no number, date or subtotal` | Also refused: a row holding a line's numbers with no description (it would otherwise end the item area unseen) |
+| A3 | claimed | `invoicePdfToRows > takes the one INVOICE TO line that is a known customer, and refuses none or two` | |
+| A4 | claimed | `readImportFile > reads an invoice PDF instead of refusing it` fails on base by assertion (refused as "Choose a CSV or Excel"); `readImportFiles > combines two invoice PDFs into one CSV with one header` and `… > refuses a PDF with no text, and a PDF chosen with a CSV` fail on base by assertion | Also refused: the same invoice chosen twice. The old "any other kind of file" case now uses `.docx`, since a `.pdf` is read |
+| A5 | claimed | `readPdfTextItems > reads positioned text from a PDF made with pdfkit` (legacy build, node); plus refusals for a PDF with no text and a file that is not a PDF | `readPdfTextItems(data, fileName, loadPdfjs?)` takes the file name for its refusal text |
+| A6 | claimed | `ImportPoView > previews two invoice PDFs as one import` fails on base by assertion (no such label) and passes on the tip; plus `ImportPoView > shows a refused invoice PDF and sends nothing` and `… > reads a CSV without loading the customer list` | The old label was searched for in one shared helper and one test, both updated; no assertion removed. Customer names come from `horecasQuery`, newly exported from `hooks/queries/useHoReCas.ts` and reused by `useHoReCas` |
+| A7 | not-claimed | `npm run build`: pdf.js is its own chunk (`pdf-*.js`, 451 kB), reached only from the ImportPoView chunk, not the entry; the worker is a same-origin asset. `npm run check:csp` OK | Not yet deployed to dev, so the browser path (worker URL, `workerSrc`) has not run in a real browser |
+| A8 | claimed | Run locally on the owner's two real invoices (kept outside this repo): both read with every check passing (one page of 7 lines; two pages of 32 lines adding to their subtotal). The first gives rows byte-identical to the hand-typed CSV of it that previews correctly on the tenant | Only the first had a hand-typed CSV to compare against |
+
+### Not claimed
+
+- The pdf.js browser path has not run in a real browser: the tests inject the legacy build or mock the reader. The first real run is the dev walk (A7).
+- pdf.js logs a `standardFontDataUrl` warning while reading; text is read without it.
+- `@napi-rs/canvas`, pdf.js's optional node-only dependency, moved from 1.0.0 to 1.2.1 in the lockfile. It is not bundled for the browser. `npm audit --omit=dev`: 0 vulnerabilities.
+- Only the QuickBooks Online 'Tax Invoice' layout seen in two real invoices is read; QuickBooks template changes would be refused, not misread.
+- In one full-suite run, `Import PO > never hides a name silently…` timed out under load (5.5 s); it passes alone on base and tip, and the next full run passed 7375/7375.
+- No tenant release. Releasing waits for the owner.
