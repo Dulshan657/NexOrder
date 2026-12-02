@@ -140,6 +140,11 @@ The NX-0014 tools, and what to keep true when changing them:
 - **`get_promotions`** uses the Shop's `isPromotionActive`, which compares UTC dates; Nex and
   the Shop agree, and are both a day out around Sydney midnight. Offered only with `promotions`.
 
+**What a period is compared with** (`lib/period.ts`, shared with the Admin Dashboard):
+today and this week against the same point of the period before (NX-0010); this month
+against the **whole** of last month (NX-0013, owner's call 2026-11-04); a finished period
+(last month, the last 30 days, a custom range) against the equal-length window before it.
+
 **`toolsForRole(role, modules)` is the one permission source of truth.** The server offers
 exactly that list at mint time and `runVoiceTool` refuses anything outside it with
 `Not available for your role` BEFORE parsing arguments. Never compare a role to a literal
