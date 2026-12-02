@@ -698,6 +698,8 @@ export interface PickRouteStop {
     orderId: string | null;
     qtyBase: number;
     legDistanceM: number;
+    /** A readable label for the place (NX-0039): "Rack 7 · Level 2". Absent from order routes. */
+    place?: string | null;
     /** The walk to this stop, as corner grid cells (NX-0037). Optional both
      *  ways: an older function omits it and the client draws a straight leg. */
     path?: { floor: number; x: number; y: number }[];
@@ -989,7 +991,9 @@ export type NotificationType =
     | 'qr_order_pending'   // a kitchen filed an order awaiting approval -> metadata.requestId
     | 'qr_order_approved'  // to the requester: their order was placed
     | 'qr_order_rejected'  // to the requester: declined, metadata.reason says why
-    | 'qr_code_locked';    // a venue's QR locked after 20 wrong PINs -> approvers
+    | 'qr_code_locked'     // a venue's QR locked after 20 wrong PINs -> approvers
+    // NX-0050: a carton whose label said another product (_shared/labelMismatch.ts).
+    | 'label_mismatch';
 
 export interface AppNotification {
     id: string;
@@ -1014,6 +1018,10 @@ export interface AppNotification {
         quotedTotal?: number;
         reason?: string;
         edited?: boolean;
+        // label_mismatch (NX-0050).
+        labelMismatchId?: number | null;
+        labelProductId?: number;
+        realProductId?: number;
     };
 }
 
@@ -1097,6 +1105,8 @@ export interface AppSettings {
     palletFootprintWidthMm: number;
     palletBaseHeightMm: number;
     palletMaxLoadHeightMm: number;
+    // NX-0049 (mig 00151): putaway treats space as unlimited. Default false.
+    putawayIgnoreCapacity: boolean;
 }
 
 export interface PantryItem {

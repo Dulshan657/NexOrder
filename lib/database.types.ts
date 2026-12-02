@@ -826,6 +826,7 @@ export type Database = {
           pallet_max_load_height_mm: number
           accounting_export_since: string | null
           po_auto_approve_block_on_short_stock: boolean
+          putaway_ignore_capacity: boolean
           po_auto_approve_block_on_sender_mismatch: boolean
           po_auto_approve_block_on_customer_mismatch: boolean
         }
@@ -850,6 +851,7 @@ export type Database = {
           pallet_max_load_height_mm?: number
           accounting_export_since?: string | null
           po_auto_approve_block_on_short_stock?: boolean
+          putaway_ignore_capacity?: boolean
           po_auto_approve_block_on_sender_mismatch?: boolean
           po_auto_approve_block_on_customer_mismatch?: boolean
         }
@@ -874,6 +876,7 @@ export type Database = {
           pallet_max_load_height_mm?: number
           accounting_export_since?: string | null
           po_auto_approve_block_on_short_stock?: boolean
+          putaway_ignore_capacity?: boolean
           po_auto_approve_block_on_sender_mismatch?: boolean
           po_auto_approve_block_on_customer_mismatch?: boolean
         }

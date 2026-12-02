@@ -43,6 +43,7 @@ import { corsHeadersFor } from '../_shared/cors.ts'
 import { requireModule } from '../_shared/modules.ts'
 import { assertMayActAtWarehouse } from '../_shared/receiveDestination.ts'
 import { loadHomeBinChoices } from '../_shared/homeBinHealthLoad.ts'
+import { loadIgnoreCapacity } from '../_shared/putawaySettings.ts'
 import { recommendationScopeRefusal } from '../_shared/homeChoiceScope.ts'
 
 const ALLOWED: ReadonlyArray<UserRole> = ['Admin', 'Manager']
@@ -50,7 +51,7 @@ const ALLOWED: ReadonlyArray<UserRole> = ['Admin', 'Manager']
 /** Opened once per product on the Walk; a few a minute is plenty. */
 const RATE = { windowMs: 60_000, max: 30 }
 
-const LIST_FAILED = 'Could not list bins for a home, try again.'
+const LIST_FAILED = 'Could not list locations for a home, try again.'
 
 const isPositiveWhole = (raw: string): boolean =>
   /^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) && Number(raw) > 0
@@ -94,7 +95,7 @@ serve(async (req: Request) => {
     assertMayActAtWarehouse(
       { role: auth.role, homeWarehouseId: auth.profile.home_warehouse_id },
       warehouseId,
-      'You can only list bins at your own warehouse',
+      'You can only list locations at your own warehouse',
     )
 
     const rl = await checkRateLimit(`home-bin-choices:${auth.userId}`, RATE)
@@ -141,6 +142,7 @@ serve(async (req: Request) => {
     try {
       bins = await loadHomeBinChoices(
         admin, warehouseId, productId, recommendationId === null ? [] : [recommendationId],
+        { ignoreCapacity: await loadIgnoreCapacity(admin) },
       )
     } catch (e) {
       // The detail goes to the server log; the operator gets a message they can act on.

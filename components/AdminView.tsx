@@ -63,9 +63,11 @@ const ReplenQueuePage = MODULE_INVENTORY_DISPATCH ? lazyWithRetry(() => import('
 // The DECLARATION is gated, not just the JSX below: Rollup only folds the chunk
 // away when the dynamic import itself is unreachable.
 const OffHomeQueuePage = MODULE_INVENTORY_DISPATCH ? lazyWithRetry(() => import('./inventory/OffHomeQueuePage')) : null;
+const WhereIsItScreen = MODULE_INVENTORY_DISPATCH ? lazyWithRetry(() => import('./inventory/WhereIsItScreen')) : null;
 const StocktakePage = MODULE_INVENTORY_DISPATCH ? lazyWithRetry(() => import('./inventory/StocktakePage')) : null;
 const DispatchedOrdersView = MODULE_INVENTORY_DISPATCH ? lazyWithRetry(() => import('./inventory/DispatchedOrdersView')) : null;
 const DocumentsView = MODULE_INVENTORY_DISPATCH ? lazyWithRetry(() => import('./inventory/DocumentsView')) : null;
+const OfficeDifferencesView = MODULE_INVENTORY_DISPATCH ? lazyWithRetry(() => import('./inventory/OfficeDifferencesView')) : null;
 const WarehousePage = MODULE_INVENTORY_DISPATCH ? lazyWithRetry(() => import('./inventory/warehouse/WarehousePage')) : null;
 
 interface AdminViewProps {
@@ -197,10 +199,12 @@ const AdminView: React.FC<AdminViewProps> = (props) => {
                 {MODULE_INVENTORY_DISPATCH && props.activeTab === 'Putaway' && <PutawayQueuePage currentUser={props.currentUser} />}
                 {MODULE_INVENTORY_DISPATCH && props.activeTab === 'Replenishment' && <ReplenQueuePage currentUser={props.currentUser} />}
                 {MODULE_INVENTORY_DISPATCH && props.activeTab === 'Off-home' && <OffHomeQueuePage currentUser={props.currentUser} />}
+                {MODULE_INVENTORY_DISPATCH && props.activeTab === 'Where is it' && <WhereIsItScreen currentUser={props.currentUser} />}
                 {MODULE_INVENTORY_DISPATCH && props.activeTab === 'Stocktake' && (props.currentUser.role === UserRole.ADMIN || props.currentUser.role === UserRole.MANAGER || props.currentUser.role === UserRole.WAREHOUSE) && <StocktakePage currentUser={props.currentUser} products={props.products} />}
                 {MODULE_INVENTORY_DISPATCH && props.activeTab === 'Pick Queue' && <PickQueueView currentUser={props.currentUser} />}
                 {MODULE_INVENTORY_DISPATCH && props.activeTab === 'Dispatched' && <DispatchedOrdersView orders={props.allOrders} currentUser={props.currentUser} onViewDetail={props.onViewOrderDetail} />}
                 {MODULE_INVENTORY_DISPATCH && props.activeTab === 'Documents' && (props.currentUser.role === UserRole.ADMIN || props.currentUser.role === UserRole.MANAGER || props.currentUser.role === UserRole.WAREHOUSE) && <DocumentsView />}
+                {MODULE_INVENTORY_DISPATCH && OfficeDifferencesView && props.activeTab === 'Differences' && (props.currentUser.role === UserRole.ADMIN || props.currentUser.role === UserRole.MANAGER) && <OfficeDifferencesView />}
                 {MODULE_INVENTORY_DISPATCH && props.activeTab === 'Warehouse' && (props.currentUser.role === UserRole.ADMIN || props.currentUser.role === UserRole.MANAGER || props.currentUser.role === UserRole.WAREHOUSE) && <WarehousePage currentUser={props.currentUser} onOpenDesigner={props.currentUser.role === UserRole.ADMIN ? openDesigner : undefined} onNavigateSetup={openSetupTarget} />}
                 {MODULE_FIELD_OPS && props.activeTab === 'Scheduled Visits' && props.routes && props.onSetRoutes && props.addToast && (
                     <ScheduledVisitsAdmin routes={props.routes} users={props.users} hoReCas={props.hoReCas} visits={props.visits ?? []} currentUser={props.currentUser} onSetRoutes={props.onSetRoutes} addToast={props.addToast} />

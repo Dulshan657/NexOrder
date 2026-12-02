@@ -69,6 +69,12 @@ describe('roleCanOpenTab', () => {
     expect(roleCanOpenTab('Warehouse', 'Settings')).toBe(false)
   })
 
+  it('a Warehouse user can open Where is it', () => {
+    expect(roleCanOpenTab('Warehouse', 'Where is it')).toBe(true)
+    expect(roleCanOpenTab('Manager', 'Where is it')).toBe(true)
+    expect(ADMIN_TAB_LABELS['Where is it']).toBe('Where is it?')
+  })
+
   it('AccountingExport opens for Admin and Manager only', () => {
     const tab = 'Accounting Export' as AdminTab
     expect(roleCanOpenTab('Admin', tab)).toBe(true)
