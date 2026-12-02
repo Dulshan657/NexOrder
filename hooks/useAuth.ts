@@ -130,6 +130,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     aliveRef.current = true
+    // NX-0055: every profile load deferred below, so cleanup can cancel the
+    // ones still waiting. An unmounted provider must not query, and in tests a
+    // leftover timer fired after jsdom had gone ("window is not defined").
+    const deferred = new Set<ReturnType<typeof setTimeout>>()
 
     // Defense-in-depth: any error in getSession or fetchProfile must
     // still flip isLoading to false, otherwise AuthGate's spinner is
@@ -223,17 +227,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return
       }
 
-      setTimeout(() => {
+      const timer = setTimeout(() => {
+        deferred.delete(timer)
         // A sign-out can land between the event and this task.
         if (currentUserIdRef.current !== sessionUser.id) return
         void loadProfile(sessionUser.id).finally(() => {
           if (aliveRef.current) setIsLoading(false)
         })
       }, 0)
+      deferred.add(timer)
     })
 
     return () => {
       aliveRef.current = false
+      deferred.forEach((timer) => clearTimeout(timer))
+      deferred.clear()
       subscription.unsubscribe()
     }
   }, [loadProfile, applyProfile])

@@ -54,6 +54,8 @@ export const FUNCTION_MODULES = {
   'import-qb-invoices': 'sales_orders',
   // Dispatched orders out to the accounting system as a CSV batch (NX-0040).
   'accounting-export': 'sales_orders',
+  // New Order drafts (NX-0048): saved while an order is keyed, spent by place-order.
+  'mutate-order-draft': 'sales_orders',
 
   // ── shop ──────────────────────────────────────────────────────────────────
   // Self-service ordering: the catalogue browse, the cart, the pantry, and the

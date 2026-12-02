@@ -114,20 +114,44 @@ separately and is not in it.
 
 ## Tools
 
-Ten tools, defined once in `supabase/functions/_shared/voice/toolSchemas.ts`:
+Fourteen tools, defined once in `supabase/functions/_shared/voice/toolSchemas.ts`:
 `get_sales_summary`, `get_target_progress`, `get_follow_up_list`, `find_customer`,
 `get_customer_insights`, `get_suggested_order_for_customer`, `get_stock_status`,
-`get_reorder_recommendations`, `get_product_movement`, `get_visit_stats`. Runners are in
+`get_reorder_recommendations`, `get_product_movement`, `get_visit_stats`, and since NX-0014
+`find_product`, `get_product_summary`, `get_sales_breakdown`, `get_promotions`. Runners are in
 `lib/voice/tools/` (one file each), arguments are validated by `lib/voice/toolArgs.ts`, and
-`find_customer` must come before any customer-specific tool (the prompt says so).
+`find_customer` / `find_product` must come before any customer- or product-specific tool (the
+prompt says so).
+
+The NX-0014 tools, and what to keep true when changing them:
+- **`find_product`** shares its scoring with `find_customer` (`lib/voice/nameMatch.ts`) and
+  folds SPOKEN UNITS first (`lib/voice/findProduct.ts` `foldUnits`): "210 mill",
+  "210 millilitres" and "210 ml" all become the catalogue's "210ml". Without the fold the size,
+  which is the only thing telling two sizes of one sauce apart, never matches.
+- **`get_product_summary`** counts one product's LINES through the semantic layer's
+  `OrderFilter.productId` line scope. Like `category`, it makes stored-total metrics throw
+  (`sales.revenue`): an order total belongs to the whole order. Stock is omitted without
+  `inventory_dispatch`.
+- **`get_sales_breakdown`** values customers and reps at the order total, products and
+  categories at line value, and says which in `measure`. With a comparison it returns
+  `drivers`, the rows that moved WITH the total, each with `sharePercent` of the total change.
+  That share can pass 100% when other rows moved against it; those rows are `offsets`.
+  `by: 'rep'` is refused to reps in the tool, because toolsForRole cannot see arguments.
+- **`get_promotions`** uses the Shop's `isPromotionActive`, which compares UTC dates; Nex and
+  the Shop agree, and are both a day out around Sydney midnight. Offered only with `promotions`.
+
+**What a period is compared with** (`lib/period.ts`, shared with the Admin Dashboard):
+today and this week against the same point of the period before (NX-0010); this month
+against the **whole** of last month (NX-0013, owner's call 2026-11-04); a finished period
+(last month, the last 30 days, a custom range) against the equal-length window before it.
 
 **`toolsForRole(role, modules)` is the one permission source of truth.** The server offers
 exactly that list at mint time and `runVoiceTool` refuses anything outside it with
 `Not available for your role` BEFORE parsing arguments. Never compare a role to a literal
 anywhere else. Today it drops `get_reorder_recommendations` for reps, the three stock tools
 (`get_stock_status`, `get_reorder_recommendations`, `get_product_movement`) without
-`inventory_dispatch`, and `get_visit_stats` for anyone but a Field Sales Rep with `field_ops`;
-a role outside the four gets `[]`.
+`inventory_dispatch`, `get_visit_stats` for anyone but a Field Sales Rep with `field_ops`, and
+`get_promotions` without `promotions`; a role outside the four gets `[]`.
 
 **Adding a tool:**
 1. Schema: `defineTool(...)` in `toolSchemas.ts`; add it to `VOICE_TOOL_NAMES` and `VOICE_TOOLS`,
@@ -373,5 +397,34 @@ The function answers 403 `The voice assistant module is not enabled` until the p
 `ENABLED_MODULES` secret contains `voice_assistant`; `secrets:dev` fixes that, then redeploy the
 function (a warm isolate does not re-read secrets). A release to a tenant is a separate owner
 step, done from the tenant workspace on a `rel-*` tag; nothing in this doc is run from here.
+
+## The golden questions (NX-0012)
+
+```bash
+npm run nex:golden:dev                    # every case, one session per role; report under test-results/nex-golden/
+npm run nex:golden:dev -- --only=rep-visits-this-month,admin-seaside-last-order
+```
+
+`__tests__/voice/golden/questions.json` holds real questions, first asked on dev on 2026-10-29.
+Each case says which tools Nex must call and which facts it must state, written as **paths into
+the tool output** (`get_visit_stats.visitsLogged`). The expected value is therefore whatever dev's
+data says on the day, and a case never goes stale. `lib/voice/golden/score.ts` also fails any
+number in the answer that no tool returned (Nex does no arithmetic of its own), a `refuse` case
+that was answered, and an `avoids` pattern. Cases marked `refuse` are things Nex cannot answer
+YET. A PR that adds the tool turns its case into an answerable one, and scores the change.
+
+It is an instrument like NX-0009's voice spec: it spends the demo users' voice minutes (about
+10 of each user's 30 a day) and depends on a language model, so it never runs in CI. CI runs only
+the scorer's and the question set's unit tests. Run it before and after any change to the
+instructions or the tools, and quote both scores in the PR.
+
+What the first run found (all tool numbers right; these answers misled, fixed in NX-0012):
+- "You completed 0 visits" to a rep with 28 logged. Visits and route stops were one field.
+  `get_visit_stats` now keeps them apart, and has no stop counts when no route was planned.
+- "Up on last year, because there were no sales then", on data that starts in Dec 2025.
+  `get_sales_summary` now sets `noOrdersBefore`.
+- "What did they order last time?" was answered from the usual products. `get_customer_insights`
+  now returns `lastOrder` with its lines.
+- A 2–30 Sep comparison window was read out as "last month". Nex now names `previous.label`.
 
 Tests: `__tests__/voice/` (contracts, tools, hook, sheet, launcher, purity, gate imports).

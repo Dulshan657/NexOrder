@@ -3,7 +3,7 @@
 // fixture, not read back from the code under test.
 
 import { describe, it, expect } from 'vitest'
-import { mkHoReCa, mkProduct } from '../fixtures'
+import { mkFixedPricePromo, mkHoReCa, mkPercentPromo, mkProduct } from '../fixtures'
 import { runVoiceTool } from '../../lib/voice/runVoiceTool'
 import type { VoiceToolResult } from '../../lib/voice/runVoiceTool'
 import type { VoiceToolContext } from '../../lib/voice/context'
@@ -41,7 +41,15 @@ describe('get_sales_summary', () => {
     ordersByStatus: Array<{ status: string; count: number }>
     topCustomers: Array<{ horecaId: number; name: string; revenue: number }>
     topProducts: Array<{ name: string; units: number }>
-    previous?: { label: string; revenue: number; orderCount: number; deltaPercent: number | null; orderCountDeltaPercent: number | null }
+    previous?: {
+      label: string
+      revenue: number
+      orderCount: number
+      deltaPercent: number | null
+      orderCountDeltaPercent: number | null
+      noOrdersBefore?: string
+    }
+    noOrdersBefore?: string
   }
 
   const summary = (args: Record<string, unknown>, ctx?: VoiceToolContext): Sales =>
@@ -118,6 +126,14 @@ describe('get_sales_summary', () => {
       expect(JSON.stringify(data)).not.toMatch(/NaN|Infinity/)
     })
 
+    it('marks a previous period before the first recorded order', () => {
+      // 22 to 31 Aug holds O1 (23 Aug); the ten days before it, 12 to 21 Aug, predate every order.
+      const data = summary({ period: 'custom', from: '2026-08-22', to: '2026-08-31' })
+      expect(data.previous?.noOrdersBefore).toBe('2026-08-23')
+      expect(data.noOrdersBefore).toBeUndefined()
+      expect(summary({ period: 'last_30_days' }).previous?.noOrdersBefore).toBeUndefined()
+    })
+
     it('is left out when compare_previous is false', () => {
       expect(summary({ period: 'last_30_days', compare_previous: false }).previous).toBeUndefined()
     })
@@ -130,6 +146,13 @@ describe('get_sales_summary', () => {
   it('answers an empty period with zeros, not an error', () => {
     const data = summary({ period: 'custom', from: '2026-01-01', to: '2026-01-31' })
     expect(data).toMatchObject({ revenue: 0, orderCount: 0, averageOrderValue: 0, newCustomers: 0, topCustomers: [], topProducts: [] })
+  })
+
+  it('marks a period that ends before the first recorded order', () => {
+    // The first order is O1, 58 days before NOW: 23 Aug 2026 in Sydney. January has
+    // no orders because there is no history yet, not because sales fell to zero.
+    expect(summary({ period: 'custom', from: '2026-01-01', to: '2026-01-31' }).noOrdersBefore).toBe('2026-08-23')
+    expect(summary({ period: 'last_30_days' }).noOrdersBefore).toBeUndefined()
   })
 
   it('narrows to one customer and says so', () => {
@@ -418,8 +441,18 @@ describe('get_customer_insights', () => {
     lastOrderDate: string | null
     topProducts: Array<{ name: string; orderCount: number; avgQuantityPerOrder: number; isOverdue: boolean }>
     spendingTrends: Array<{ month: string; totalSpend: number; orderCount: number }>
+    lastOrder: { orderId: string; date: string; status: string; total: number; lines: Array<{ name: string; quantity: number }> } | null
   }
   const insights = (id: number, ctx?: VoiceToolContext): Insights => dataOf<Insights>(run('get_customer_insights', { horeca_id: id }, ctx))
+
+  it('returns the last order with its lines', () => {
+    // Harbour Cafe's latest is O8, 8 days ago (12 Oct): 30 Red Curry Paste at $4, still dispatched.
+    expect(insights(C1.id).lastOrder).toEqual({
+      orderId: 'O8', date: '2026-10-12', status: 'dispatched', total: 120, lines: [{ name: 'Red Curry Paste', quantity: 30 }],
+    })
+    // Bayside's O13 (yesterday) is cancelled, so its last real order is O3: 14 Coconut Milk, 40 days ago.
+    expect(insights(C2.id).lastOrder).toMatchObject({ orderId: 'O3', date: '2026-09-10', lines: [{ name: 'Coconut Milk', quantity: 14 }] })
+  })
 
   it('refuses a customer it has never heard of', () => {
     expect(run('get_customer_insights', { horeca_id: 9999 })).toEqual({ ok: false, error: 'Unknown customer' })
@@ -706,27 +739,44 @@ describe('get_product_movement', () => {
 
 describe('get_visit_stats', () => {
   interface Stats {
-    planned: number
-    completed: number
-    skipped: number
-    completionRate: number
-    visits: number
-    ordersPlaced: number
+    visitsLogged: number
+    visitsWithOrder: number
     conversionRate: number
+    routeStops?: { planned: number; arrived: number; skipped: number; rate: number }
   }
   const stats = (period: string, ctx?: VoiceToolContext): Stats => dataOf<Stats>(run('get_visit_stats', { period }, ctx ?? ctxFor(REP_A)))
 
   it('reports a month of routes and visits', () => {
     // Routes R1 (2 stops: 1 arrived, 1 skipped) and R2 (2 stops: 1 arrived, 1 pending); visits V1 and V2, one an order.
-    expect(stats('this_month')).toEqual({ planned: 4, completed: 2, skipped: 1, completionRate: 50, visits: 2, ordersPlaced: 1, conversionRate: 50 })
+    expect(stats('this_month')).toEqual({
+      visitsLogged: 2, visitsWithOrder: 1, conversionRate: 50, routeStops: { planned: 4, arrived: 2, skipped: 1, rate: 50 },
+    })
   })
 
   it('reports this week on its own', () => {
-    expect(stats('this_week')).toEqual({ planned: 2, completed: 1, skipped: 0, completionRate: 50, visits: 1, ordersPlaced: 0, conversionRate: 0 })
+    expect(stats('this_week')).toEqual({
+      visitsLogged: 1, visitsWithOrder: 0, conversionRate: 0, routeStops: { planned: 2, arrived: 1, skipped: 0, rate: 50 },
+    })
   })
 
   it('reports an empty month as zeros', () => {
-    expect(stats('last_month')).toEqual({ planned: 0, completed: 0, skipped: 0, completionRate: 0, visits: 0, ordersPlaced: 0, conversionRate: 0 })
+    expect(stats('last_month')).toEqual({ visitsLogged: 0, visitsWithOrder: 0, conversionRate: 0 })
+  })
+
+  it('reports logged visits apart from route stops', () => {
+    // Charlie on dev, 2026-10-29: 28 visits logged, no route, told "you completed 0 visits".
+    // With no routes, the two visits still count and nothing reads as a completed zero.
+    const data = stats('this_month', ctxFor(REP_A, { routes: deepFreeze([]) }))
+    expect(data.visitsLogged).toBe(2)
+    expect(data.visitsWithOrder).toBe(1)
+    expect(data).not.toHaveProperty('completed')
+    expect(data).not.toHaveProperty('planned')
+  })
+
+  it('has no stop counts when no route was planned', () => {
+    const data = stats('this_month', ctxFor(REP_A, { routes: deepFreeze([]) }))
+    expect(data).not.toHaveProperty('routeStops')
+    expect(basisOf(run('get_visit_stats', { period: 'this_month' }, ctxFor(REP_A, { routes: deepFreeze([]) })))).toMatch(/no route/)
   })
 
   it('counts only the caller\'s own routes and visits', () => {
@@ -734,7 +784,7 @@ describe('get_visit_stats', () => {
     const extraVisit: Visit = { id: 'V8', hoReCaId: C3.id, userId: REP_B.id, arrivalTime: '2026-10-19T12:00:00.000Z', outcome: 'order_placed', photos: [], createdAt: iso(1) }
     const ctx = ctxFor(REP_A, { routes: deepFreeze([...ctxFor(REP_A).routes, extraRoute]), visits: deepFreeze([...buildVisits(), extraVisit]) })
     expect(stats('this_month', ctx)).toEqual(stats('this_month'))
-    expect(stats('this_month', ctxFor(REP_B, { routes: ctx.routes, visits: ctx.visits }))).toMatchObject({ planned: 1, visits: 1, ordersPlaced: 1 })
+    expect(stats('this_month', ctxFor(REP_B, { routes: ctx.routes, visits: ctx.visits }))).toMatchObject({ routeStops: { planned: 1 }, visitsLogged: 1, visitsWithOrder: 1 })
   })
 
   it('names the period and whose visits in the basis', () => {
@@ -763,5 +813,152 @@ describe('fixtures sanity', () => {
   it('keeps product ids stable for the stock tests', () => {
     const ids = buildProducts().map((p: Product) => p.id)
     expect(ids).toEqual([P1.id, P2.id, 3, P4.id, 5, P6.id])
+  })
+})
+
+// NX-0014. The last 30 days (21 Sep to 20 Oct) hold O6 (C1: 24 P1, 6 P4), O7 (C1: 16 P1,
+// 4 P4), O8 (C1: 30 P1), O11 (C3: 12 P1) and O12 (C3: 12 P1, 4 P4); O13 is cancelled.
+// The 30 days before that hold O1 to O5, O9 and O10. P1 is $4, P4 is $6.
+
+describe('find_product', () => {
+  it('finds a product by a spoken name, active products only', () => {
+    const data = dataOf<{ candidates: Array<{ id: number; name: string }> }>(run('find_product', { query: 'red curry paste' }))
+    expect(data.candidates[0]).toMatchObject({ id: P1.id, name: 'Red Curry Paste' })
+    // P6 is retired: nobody can be told about it as if it were for sale.
+    expect(dataOf<{ candidates: unknown[] }>(run('find_product', { query: 'retired sauce' })).candidates).toEqual([])
+  })
+})
+
+describe('get_product_summary', () => {
+  interface Summary {
+    productId: number
+    name: string
+    stock?: { onHand: number; available: number; threshold: number; status: string }
+    sales: {
+      units: number
+      value: number
+      orders: number
+      customers: number
+      topCustomers: Array<{ horecaId: number; name: string; units: number; value: number }>
+      previousUnits?: number
+    }
+  }
+  const summary = (args: Record<string, unknown>, ctx?: VoiceToolContext): Summary => dataOf<Summary>(run('get_product_summary', args, ctx))
+
+  it('reports stock and sales for one product', () => {
+    // Red Curry Paste: 24 + 16 + 30 + 12 + 12 = 94 units, $376, in five orders, to C1 (70) and C3 (24).
+    // The 30 days before: O4 20, O5 20, O9 10, O10 10 = 60.
+    const data = summary({ product_id: P1.id, period: 'last_30_days' })
+    expect(data.name).toBe('Red Curry Paste')
+    expect(data.stock).toEqual({ onHand: 100, available: 80, threshold: 10, status: 'in_stock' })
+    expect(data.sales).toMatchObject({ units: 94, value: 376, orders: 5, customers: 2, previousUnits: 60 })
+    expect(data.sales.topCustomers).toEqual([
+      { horecaId: C1.id, name: 'Harbour Cafe', units: 70, value: 280 },
+      { horecaId: C3.id, name: 'The Grove Restaurant', units: 24, value: 96 },
+    ])
+    expect(summary({ product_id: P2.id, period: 'last_30_days' }).stock?.status).toBe('low_stock')
+  })
+
+  it('leaves stock out without the warehouse module', () => {
+    const data = summary({ product_id: P1.id, period: 'last_30_days' }, ctxFor(MANAGER, { modules: ['sales_orders', 'voice_assistant'] }))
+    expect(data).not.toHaveProperty('stock')
+    expect(data.sales.units).toBe(94)
+  })
+
+  it("counts only a rep's own orders", () => {
+    // Alice placed O6 and O7 in the window (O13 is cancelled): 24 + 16 = 40 units at Harbour Cafe.
+    const data = summary({ product_id: P1.id, period: 'last_30_days' }, ctxFor(REP_A))
+    expect(data.sales).toMatchObject({ units: 40, value: 160, orders: 2, customers: 1 })
+    expect(basisOf(run('get_product_summary', { product_id: P1.id, period: 'last_30_days' }, ctxFor(REP_A)))).toContain('your own orders')
+  })
+
+  it('refuses a product it has never heard of, or a retired one', () => {
+    expect(run('get_product_summary', { product_id: 9999, period: 'today' })).toEqual({ ok: false, error: 'Unknown product' })
+    expect(run('get_product_summary', { product_id: P6.id, period: 'today' })).toEqual({ ok: false, error: 'Unknown product' })
+  })
+})
+
+describe('get_sales_breakdown', () => {
+  interface Row { key: string; name: string; value: number; previous?: number; change?: number }
+  interface Driver { key: string; name: string; change: number; sharePercent: number | null }
+  interface Breakdown {
+    by: string
+    measure: string
+    total: number
+    previousTotal?: number
+    change?: number
+    rows: Row[]
+    drivers?: Driver[]
+    offsets?: Driver[]
+  }
+  const breakdown = (args: Record<string, unknown>, ctx?: VoiceToolContext): Breakdown => dataOf<Breakdown>(run('get_sales_breakdown', args, ctx))
+
+  it('ranks customers by revenue with totals', () => {
+    // C1 132 + 88 + 120 = 340, C3 48 + 72 = 120: 460, the sales summary's revenue.
+    const data = breakdown({ period: 'last_30_days', by: 'customer', compare_previous: false })
+    expect(data.total).toBe(460)
+    expect(data.rows.map((r) => [r.name, r.value])).toEqual([['Harbour Cafe', 340], ['The Grove Restaurant', 120]])
+    expect(data).not.toHaveProperty('drivers')
+  })
+
+  it('names the drivers of a change with their share', () => {
+    // Before: C1 91 + 121 = 212, C2 55 + 96.4 + 48.3 = 199.7, C3 40 + 64 = 104; 515.7 in all.
+    // Revenue fell 55.7. Bayside Bistro fell 199.7 on its own (359% of the fall);
+    // Harbour Cafe (+128) and The Grove (+16) went the other way.
+    const data = breakdown({ period: 'last_30_days', by: 'customer' })
+    expect(data).toMatchObject({ total: 460, previousTotal: 516, change: -56 })
+    expect(data.drivers).toEqual([{ key: String(C2.id), name: 'Bayside Bistro', change: -200, sharePercent: 359 }])
+    expect(data.offsets?.map((o) => [o.name, o.change])).toEqual([['Harbour Cafe', 128], ['The Grove Restaurant', 16]])
+    // A customer that bought nothing now but did before is still in the comparison.
+    expect(data.rows.find((r) => r.name === 'Bayside Bistro')).toMatchObject({ value: 0, previous: 200, change: -200 })
+  })
+
+  it('values categories at line value and says so', () => {
+    // Meal Pastes: 94 x $4 = 376. Sauces: (6 + 4 + 4) x $6 = 84.
+    const result = run('get_sales_breakdown', { period: 'last_30_days', by: 'category', compare_previous: false })
+    const data = dataOf<Breakdown>(result)
+    expect(data.measure).toBe('line value')
+    expect(data.rows.map((r) => [r.name, r.value])).toEqual([['Meal Pastes', 376], ['Sauces', 84]])
+    expect(basisOf(result)).toContain('line value')
+    expect(breakdown({ period: 'last_30_days', by: 'customer' }).measure).toBe('order total')
+    const products = breakdown({ period: 'last_30_days', by: 'product', compare_previous: false })
+    expect(products.rows[0]).toMatchObject({ name: 'Red Curry Paste', value: 376 })
+  })
+
+  it('ranks reps for a manager', () => {
+    // Alice: O6 132 + O7 88 = 220. Bob: O8 120 + O11 48 + O12 72 = 240.
+    const data = breakdown({ period: 'last_30_days', by: 'rep', compare_previous: false })
+    expect(data.rows.map((r) => [r.name, r.value])).toEqual([['Bob Rep', 240], ['Alice Rep', 220]])
+  })
+
+  it('refuses a rep ranking to a rep', () => {
+    expect(run('get_sales_breakdown', { period: 'last_30_days', by: 'rep' }, ctxFor(REP_A))).toEqual({
+      ok: false, error: 'Rep rankings are for managers and admins',
+    })
+  })
+
+  it("counts only a rep's own orders", () => {
+    const data = breakdown({ period: 'last_30_days', by: 'customer', compare_previous: false }, ctxFor(REP_A))
+    expect(data.rows.map((r) => [r.name, r.value])).toEqual([['Harbour Cafe', 220]])
+    expect(data.total).toBe(220)
+  })
+})
+
+describe('get_promotions', () => {
+  const promos = [
+    mkPercentPromo({ id: 'A', name: 'Spring Sale', percentOff: 15, endDate: '2026-10-31' }),
+    mkFixedPricePromo({ id: 'B', name: 'Curry Deal', fixedPrice: 3, scope: { kind: 'products', productIds: [P1.id] }, targeting: { kind: 'tier', tiers: ['Gold'] } }),
+    mkPercentPromo({ id: 'C', name: 'Switched Off', isActive: false }),
+    mkPercentPromo({ id: 'D', name: 'Winter Sale', endDate: '2026-08-31' }),
+    mkPercentPromo({ id: 'E', name: 'Next Month', startDate: '2026-11-01' }),
+  ]
+
+  it('lists only promotions active now, with what they cover', () => {
+    const ctx = ctxFor(MANAGER, { promotions: deepFreeze(promos) })
+    const data = dataOf<{ promotions: Array<Record<string, unknown>> }>(run('get_promotions', {}, ctx))
+    expect(data.promotions).toEqual([
+      { name: 'Spring Sale', kind: 'percentage', discount: '15% off', covers: 'storewide', forWhom: 'all customers', endsOn: '2026-10-31' },
+      { name: 'Curry Deal', kind: 'fixed_price', discount: '$3.00 each', covers: 'Red Curry Paste', forWhom: 'Gold tier customers', endsOn: null },
+    ])
   })
 })
