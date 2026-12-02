@@ -106,7 +106,9 @@ describe('readImportFile', () => {
 // The helper loads only when a PDF is read, so the base (which refuses PDFs) fails on
 // behaviour, not on a missing file.
 async function madeUpPdfText(fileName: string): Promise<PdfTextResult> {
-  const { invoicePdfPages } = await import('../support/qbInvoicePdfItems')
+  // A path in a variable is resolved when the test runs, not when the file loads.
+  const helper: string = '../support/qbInvoicePdfItems'
+  const { invoicePdfPages }: typeof import('../support/qbInvoicePdfItems') = await import(/* @vite-ignore */ helper)
   const byFile: Record<string, PdfTextResult> = {
     'ex1001.pdf': {
       ok: true,

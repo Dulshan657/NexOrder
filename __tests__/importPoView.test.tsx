@@ -147,7 +147,9 @@ function renderPage(role: UserRole) {
 
 // Two made-up QuickBooks invoice PDFs, as pdf.js would read them.
 async function madeUpPdfText(fileName: string): Promise<unknown> {
-  const { invoicePdfPages } = await import('./support/qbInvoicePdfItems')
+  // A path in a variable is resolved when the test runs, not when the file loads.
+  const helper: string = './support/qbInvoicePdfItems'
+  const { invoicePdfPages }: typeof import('./support/qbInvoicePdfItems') = await import(/* @vite-ignore */ helper)
   const pages: Record<string, unknown> = {
     'ex1001.pdf': {
       ok: true,
