@@ -60,4 +60,4 @@ whole of last month, on the dashboard and in Nex.
 
 - **Today and this week still compare with the same point** (NX-0010), deliberately: the owner named the month only.
 - **The dashboard was not opened in a browser.** Its comparison is pinned by `dashboardRange`'s test, and it shows only % change, no dates.
-- **Stacked on #29 (NX-0012).** This PR's diff includes nothing of #29, but it cannot merge before #29 does.
+- **Was stacked on #29 (NX-0012).** #29 merged on 2026-12-02 (b512903), so this PR now targets main.
