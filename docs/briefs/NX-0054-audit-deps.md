@@ -38,3 +38,16 @@ With that step red, no PR can merge. That includes the restore of NX-0046/0047/0
 - The open Dependabot PRs.
 
 ## FINAL
+
+| Acceptance | Status | Evidence | Note |
+|---|---|---|---|
+| A1 | claimed | `production dependency audit floor > cross-spawn and ws are at or above their patched versions` fails on base (`cross-spawn@7.0.6 >= 7.1.2: expected false`) and passes on the tip | |
+| A2 | claimed | locally, after `npm ci` on the tip: `npm audit --omit=dev --audit-level=high` exits 0. The CI step on the PR is the final word | |
+| A3 | claimed | `git diff --stat` on `package-lock.json`: 6 insertions, 6 deletions. The `dependencies` of both entries are identical to base | |
+
+Full suite on the tip: 493 files, 7186 tests passed. `npx tsc --noEmit` is clean.
+
+### Not claimed
+
+- No runtime behaviour was exercised. cross-spawn is only used by the `cross-env` CLI under `@react-three/drei`, and ws only by realtime-js's Node transport. The browser bundle does not use either.
+- No other advisory was triaged: dev-only dependencies and the open Dependabot PRs.
