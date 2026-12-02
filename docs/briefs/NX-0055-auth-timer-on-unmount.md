@@ -27,7 +27,7 @@ The same leak exists in the app, though there it is harmless: an unmounted provi
 ## Approach
 
 - `hooks/useAuth.ts`: keep the id of each deferred timer in a set local to the effect. Clear them all in the effect's cleanup, beside `aliveRef.current = false`. The callback still checks `currentUserIdRef`, as it does now.
-- `__tests__/authClearsCacheOnUserChange.test.tsx`: one new test.
+- `__tests__/authClearsCacheOnUserChange.test.tsx`: one new test, and `afterEach(cleanup)`. Testing Library's automatic cleanup is off in this repo (no vitest globals; 69 test files add it themselves), and this file never added it. So every test left its provider mounted, and the last one's timer outlived the environment. Found while making the new test pass: the earlier tests' providers were still calling the profile query.
 
 ## Out of scope
 
