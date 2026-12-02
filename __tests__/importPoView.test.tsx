@@ -14,8 +14,15 @@ import { expectNoA11yViolations } from './support/axe'
 
 const runImportPo = vi.hoisted(() => vi.fn())
 const downloadCsv = vi.hoisted(() => vi.fn())
+const readPdfTextItems = vi.hoisted(() => vi.fn())
+const getHoReCas = vi.hoisted(() => vi.fn())
 
 vi.mock('@/services/supabase/importPoService', () => ({ runImportPo }))
+vi.mock('@/lib/pdfTextItems', () => ({ readPdfTextItems }))
+vi.mock('@/services/supabase/horecaService', async (original) => ({
+  ...(await original<typeof import('@/services/supabase/horecaService')>()),
+  getHoReCas,
+}))
 vi.mock('@/lib/csvExport', async (original) => ({
   ...(await original<typeof import('@/lib/csvExport')>()),
   downloadCsv,
@@ -103,7 +110,7 @@ function renderView(client = new QueryClient({ defaultOptions: { queries: { retr
 }
 
 const pick = (file: File) =>
-  fireEvent.change(screen.getByLabelText(/choose a csv or excel file/i), { target: { files: [file] } })
+  fireEvent.change(screen.getByLabelText(/choose a csv, excel or pdf file/i), { target: { files: [file] } })
 
 const upload = (name = 'invoices.csv', text = 'Invoice Number\nINV-1') => pick(new File([text], name, { type: 'text/csv' }))
 
@@ -138,9 +145,41 @@ function renderPage(role: UserRole) {
   )
 }
 
+// Two made-up QuickBooks invoice PDFs, as pdf.js would read them.
+async function madeUpPdfText(fileName: string): Promise<unknown> {
+  const { invoicePdfPages } = await import('./support/qbInvoicePdfItems')
+  const pages: Record<string, unknown> = {
+    'ex1001.pdf': {
+      ok: true,
+      pages: invoicePdfPages({
+        number: 'EX1001',
+        pages: [[{ description: 'Prod A', qty: '2', rate: '12.50', amount: '25.00' }]],
+        subtotal: '25.00',
+      }),
+    },
+    'ex1002.pdf': {
+      ok: true,
+      pages: invoicePdfPages({
+        number: 'EX1002',
+        invoiceTo: ['Mr Sample', 'Corner Cafe'],
+        pages: [[{ description: 'Widget', qty: '6', rate: '2.50', amount: '15.00' }]],
+        subtotal: '15.00',
+      }),
+    },
+    'scan.pdf': { ok: false, reason: 'scan.pdf has no text we can read. It looks like a scanned image.' },
+  }
+  return pages[fileName]
+}
+
+const pdfFile = (name: string) => new File(['%PDF-1.7 made-up'], name, { type: 'application/pdf' })
+
 beforeEach(() => {
   runImportPo.mockReset()
   downloadCsv.mockReset()
+  readPdfTextItems.mockReset()
+  readPdfTextItems.mockImplementation((_data: ArrayBuffer, fileName: string) => madeUpPdfText(fileName))
+  getHoReCas.mockReset()
+  getHoReCas.mockResolvedValue([{ id: 7, name: 'Harbour Bistro' }, { id: 8, name: 'Corner Cafe' }])
 })
 
 afterEach(cleanup)
@@ -364,7 +403,7 @@ describe('Import PO', () => {
     renderView()
     const first = slowFile('first.csv', 'FIRST')
     pick(first.file)
-    await waitFor(() => expect((screen.getByLabelText(/choose a csv or excel file/i) as HTMLInputElement).disabled).toBe(true))
+    await waitFor(() => expect((screen.getByLabelText(/choose a csv, excel or pdf file/i) as HTMLInputElement).disabled).toBe(true))
 
     upload('second.csv', 'SECOND')
     await screen.findByRole('list', { name: /what this file will do/i })
@@ -474,5 +513,49 @@ describe('Import PO', () => {
     upload()
     await screen.findByRole('list', { name: /what this file will do/i })
     await expectNoA11yViolations(document.body)
+  })
+})
+
+// A PDF's text is mocked; the made-up invoices come from a helper loaded only when a PDF
+// is read, so the base (which cannot read PDFs) fails on behaviour, not on a missing file.
+describe('ImportPoView', () => {
+  it('previews two invoice PDFs as one import', async () => {
+    runImportPo.mockResolvedValue(PREVIEW)
+    renderView()
+    const input = screen.getByLabelText(/choose a csv, excel or pdf file/i) as HTMLInputElement
+    expect(input.multiple).toBe(true)
+    expect(input.accept).toMatch(/\.pdf/)
+    expect(getHoReCas).not.toHaveBeenCalled()
+
+    fireEvent.change(input, { target: { files: [pdfFile('ex1001.pdf'), pdfFile('ex1002.pdf')] } })
+    await screen.findByRole('list', { name: /what this file will do/i })
+
+    expect(getHoReCas).toHaveBeenCalledTimes(1)
+    expect(runImportPo).toHaveBeenCalledTimes(1)
+    expect(runImportPo.mock.calls[0][0].csvText.split('\n')).toEqual([
+      'Invoice Number,Invoice Date,Customer,Product,Quantity,Unit Price',
+      'EX1001,05/03/2026,Harbour Bistro,Prod A,2,12.50',
+      'EX1002,05/03/2026,Corner Cafe,Widget,6,2.50',
+    ])
+    expect(screen.getByTestId('import-po-file-name').textContent).toBe('File: 2 PDF invoices')
+  })
+
+  it('shows a refused invoice PDF and sends nothing', async () => {
+    renderView()
+    fireEvent.change(screen.getByLabelText(/choose a csv, excel or pdf file/i), {
+      target: { files: [pdfFile('ex1001.pdf'), pdfFile('scan.pdf')] },
+    })
+
+    await screen.findByRole('alert')
+    expect(screen.getByRole('alert').textContent).toMatch(/scan\.pdf.*scanned/i)
+    expect(runImportPo).not.toHaveBeenCalled()
+  })
+
+  it('reads a CSV without loading the customer list', async () => {
+    runImportPo.mockResolvedValue(PREVIEW)
+    renderView()
+    upload()
+    await screen.findByRole('list', { name: /what this file will do/i })
+    expect(getHoReCas).not.toHaveBeenCalled()
   })
 })
