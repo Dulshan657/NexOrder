@@ -181,6 +181,11 @@ export type Database = {
           created_by_user_id: string | null
           reviewed_at: string | null
           reviewed_by: string | null
+          contact_name: string | null
+          phone: string | null
+          abn: string | null
+          billing_email: string | null
+          buys_brands: string[]
         }
         Insert: {
           id?: number
@@ -197,6 +202,11 @@ export type Database = {
           created_by_user_id?: string | null
           reviewed_at?: string | null
           reviewed_by?: string | null
+          contact_name?: string | null
+          phone?: string | null
+          abn?: string | null
+          billing_email?: string | null
+          buys_brands?: string[]
         }
         Update: {
           id?: number
@@ -213,6 +223,11 @@ export type Database = {
           created_by_user_id?: string | null
           reviewed_at?: string | null
           reviewed_by?: string | null
+          contact_name?: string | null
+          phone?: string | null
+          abn?: string | null
+          billing_email?: string | null
+          buys_brands?: string[]
         }
         Relationships: []
       }
@@ -807,6 +822,7 @@ export type Database = {
           pallet_base_height_mm: number
           pallet_max_load_height_mm: number
           po_auto_approve_block_on_short_stock: boolean
+          putaway_ignore_capacity: boolean
           po_auto_approve_block_on_sender_mismatch: boolean
           po_auto_approve_block_on_customer_mismatch: boolean
         }
@@ -830,6 +846,7 @@ export type Database = {
           pallet_base_height_mm?: number
           pallet_max_load_height_mm?: number
           po_auto_approve_block_on_short_stock?: boolean
+          putaway_ignore_capacity?: boolean
           po_auto_approve_block_on_sender_mismatch?: boolean
           po_auto_approve_block_on_customer_mismatch?: boolean
         }
@@ -853,6 +870,7 @@ export type Database = {
           pallet_base_height_mm?: number
           pallet_max_load_height_mm?: number
           po_auto_approve_block_on_short_stock?: boolean
+          putaway_ignore_capacity?: boolean
           po_auto_approve_block_on_sender_mismatch?: boolean
           po_auto_approve_block_on_customer_mismatch?: boolean
         }

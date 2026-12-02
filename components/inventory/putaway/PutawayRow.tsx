@@ -7,6 +7,7 @@ import type { PendingPutawayRow } from '@/services/supabase/putawayQueueService'
 import { formatRelative } from '@/components/admin/emailAccountFormat'
 import { PutawayExplanationCard } from '../PutawayExplanationCard'
 import { describeQuantity } from './putawayFormat'
+import { isOverflowConfirmStop } from './walkStops'
 import { LocationLabel } from '@/components/inventory/LocationLabel'
 import type { DisplayLocation } from '@/lib/locationDisplay'
 
@@ -75,7 +76,20 @@ export const PutawayRow: React.FC<PutawayRowProps> = ({
           )}
 
           <div className="min-w-0 flex-1">
-            <p className="text-sm text-stone-800 truncate">{name}</p>
+            <p className="text-sm text-stone-800 flex items-center gap-2 min-w-0">
+              <span className="truncate">{name}</span>
+              {/* The product's home had no room (NX-0033): this line waits for a
+                  person to confirm the engine's overflow bin, here with Assign /
+                  Choose bin or by scanning it on the Walk. First one wins. A
+                  single-product pallet is never held to a home, and a line with
+                  no bin has nothing to confirm, so neither is marked: the same
+                  predicate as the Walk's confirm stop. */}
+              {isOverflowConfirmStop(row) && (
+                <span className="shrink-0 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">
+                  Home full
+                </span>
+              )}
+            </p>
             <p className="text-xs text-stone-600 flex flex-wrap items-center gap-x-1.5">
               {product?.sku && <span className="font-mono">{product.sku}</span>}
               <span className="text-stone-700 tabular-nums">{qty.primary}</span>
@@ -113,7 +127,7 @@ export const PutawayRow: React.FC<PutawayRowProps> = ({
                 <span className="truncate">{mismatch.label}</span>
               </span>
             ) : (
-              <span className="text-amber-700">No eligible bin</span>
+              <span className="text-amber-700">No eligible location</span>
             )}
           </p>
 
@@ -121,7 +135,7 @@ export const PutawayRow: React.FC<PutawayRowProps> = ({
             <button
               onClick={onToggleExplanation}
               className="touch-target p-1.5 rounded-lg hover:bg-stone-100 btn-press inline-flex items-center justify-center"
-              aria-label={`Why this bin for ${name}?`}
+              aria-label={`Why this location for ${name}?`}
             >
               <HelpCircle className="w-4 h-4 text-stone-500" />
             </button>
@@ -143,7 +157,7 @@ export const PutawayRow: React.FC<PutawayRowProps> = ({
                   : 'border border-stone-200 text-stone-600'
               }`}
             >
-              <MapPin className="w-3.5 h-3.5" /> Choose bin
+              <MapPin className="w-3.5 h-3.5" /> Choose location
             </button>
             {/* "Place now" is the pre-00080 one-step path, kept for desk and
                 bulk work — notably the CSV opening-stock import, where nobody
@@ -152,7 +166,7 @@ export const PutawayRow: React.FC<PutawayRowProps> = ({
             <button
               onClick={onPlaceNow}
               disabled={!row.recommendedLocationId || busy}
-              title="Move the stock straight into the bin, without a walk"
+              title="Move the stock straight into the location, without a walk"
               className="touch-target-y inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg border border-stone-200 text-stone-600 btn-press disabled:opacity-40"
             >
               <Check className="w-3.5 h-3.5" /> Place now

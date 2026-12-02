@@ -15,6 +15,7 @@ import type { AdminTab } from '../lib/adminTabUrl';
 import type { NavTarget as SetupNavTarget } from '../lib/warehouseSetup/steps';
 import ProductAdmin from './ProductAdmin';
 import HoReCaListView from './HoReCaListView';
+import type { HoReCaSaveOutcome } from '../lib/horecaSave';
 import UserAdmin from './UserAdmin';
 import SupplierAdmin from './SupplierAdmin';
 import WalkInReviewTab from './admin/WalkInReviewTab';
@@ -61,9 +62,11 @@ const ReplenQueuePage = MODULE_INVENTORY_DISPATCH ? lazyWithRetry(() => import('
 // The DECLARATION is gated, not just the JSX below: Rollup only folds the chunk
 // away when the dynamic import itself is unreachable.
 const OffHomeQueuePage = MODULE_INVENTORY_DISPATCH ? lazyWithRetry(() => import('./inventory/OffHomeQueuePage')) : null;
+const WhereIsItScreen = MODULE_INVENTORY_DISPATCH ? lazyWithRetry(() => import('./inventory/WhereIsItScreen')) : null;
 const StocktakePage = MODULE_INVENTORY_DISPATCH ? lazyWithRetry(() => import('./inventory/StocktakePage')) : null;
 const DispatchedOrdersView = MODULE_INVENTORY_DISPATCH ? lazyWithRetry(() => import('./inventory/DispatchedOrdersView')) : null;
 const DocumentsView = MODULE_INVENTORY_DISPATCH ? lazyWithRetry(() => import('./inventory/DocumentsView')) : null;
+const OfficeDifferencesView = MODULE_INVENTORY_DISPATCH ? lazyWithRetry(() => import('./inventory/OfficeDifferencesView')) : null;
 const WarehousePage = MODULE_INVENTORY_DISPATCH ? lazyWithRetry(() => import('./inventory/warehouse/WarehousePage')) : null;
 
 interface AdminViewProps {
@@ -79,8 +82,8 @@ interface AdminViewProps {
     onDeleteProduct: (productId: number) => void;
     /** Replace one product's supplier links (mig 00070) — Suppliers → Products panel. */
     onSaveProductSupplierLinks: (productId: number, links: ProductSupplierLink[]) => Promise<void>;
-    onAddHoReCa: (customer: Omit<HoReCa, 'id'>, reason?: string) => void;
-    onUpdateHoReCa: (customer: HoReCa, reason?: string) => void;
+    onAddHoReCa: (customer: Omit<HoReCa, 'id'>, reason?: string) => HoReCaSaveOutcome;
+    onUpdateHoReCa: (customer: HoReCa, reason?: string) => HoReCaSaveOutcome;
     onDeleteHoReCa: (hoReCaId: number) => void;
     onAddUser: (user: Omit<User, 'id'>) => void;
     onUpdateUser: (user: User) => void;
@@ -92,9 +95,10 @@ interface AdminViewProps {
     salesTargets?: SalesTarget[];
     onUpdateSalesTargets?: (targets: SalesTarget[]) => void;
     promotions?: Promotion[];
-    onAddPromotion?: (promo: Promotion) => void;
-    onUpdatePromotion?: (promo: Promotion) => void;
+    onAddPromotion?: (promo: Promotion) => Promise<void>;
+    onUpdatePromotion?: (promo: Pick<Promotion, 'id'> & Partial<Promotion>) => Promise<void>;
     onDeletePromotion?: (promoId: string) => void;
+    onPromotionError?: (message: string) => void;
     onUpdateInvoiceStatus: (invoiceId: string, status: Invoice['status']) => void;
     onUpdateOrderStatus: (orderId: string, newStatus: OrderStatus, note?: string) => void;
     onReorder: (order: Order) => void;
@@ -182,8 +186,8 @@ const AdminView: React.FC<AdminViewProps> = (props) => {
                     />
                 )}
                 {MODULE_SALES_ORDERS && props.activeTab === 'Order Import' && <OrderImportPage orders={props.allOrders} invoices={props.invoices} hoReCas={props.hoReCas} currentUser={props.currentUser} onReorder={props.onReorder} onViewDetail={props.onViewOrderDetail} onUpdateStatus={props.onUpdateOrderStatus} onBack={() => {}} highlightOrderId={props.highlightOrderId ?? null} onClearHighlightOrderId={props.onClearHighlightOrderId} />}
-                {MODULE_PROMOTIONS && props.activeTab === 'Promotions' && props.currentUser.role === UserRole.ADMIN && props.promotions && props.onAddPromotion && props.onUpdatePromotion && props.onDeletePromotion && (
-                    <PromotionAdmin promotions={props.promotions} products={props.products} hoReCas={props.hoReCas} users={props.users} onAdd={props.onAddPromotion} onUpdate={props.onUpdatePromotion} onDelete={props.onDeletePromotion} />
+                {MODULE_PROMOTIONS && props.activeTab === 'Promotions' && (props.currentUser.role === UserRole.ADMIN || props.currentUser.role === UserRole.MANAGER) && props.promotions && props.onAddPromotion && props.onUpdatePromotion && props.onDeletePromotion && (
+                    <PromotionAdmin promotions={props.promotions} products={props.products} hoReCas={props.hoReCas} users={props.users} onAdd={props.onAddPromotion} onUpdate={props.onUpdatePromotion} onDelete={props.onDeletePromotion} onError={props.onPromotionError} />
                 )}
                 {MODULE_INVOICING && props.activeTab === 'Accounts' && <AccountsAgingTable invoices={props.invoices} hoReCas={props.hoReCas} currentUser={props.currentUser} />}
                 {MODULE_INVENTORY_DISPATCH && props.activeTab === 'Stock' && <StockView products={props.products} currentUser={props.currentUser} addToast={props.addToast} onCountBin={openStocktakeBin} />}
@@ -191,10 +195,12 @@ const AdminView: React.FC<AdminViewProps> = (props) => {
                 {MODULE_INVENTORY_DISPATCH && props.activeTab === 'Putaway' && <PutawayQueuePage currentUser={props.currentUser} />}
                 {MODULE_INVENTORY_DISPATCH && props.activeTab === 'Replenishment' && <ReplenQueuePage currentUser={props.currentUser} />}
                 {MODULE_INVENTORY_DISPATCH && props.activeTab === 'Off-home' && <OffHomeQueuePage currentUser={props.currentUser} />}
+                {MODULE_INVENTORY_DISPATCH && props.activeTab === 'Where is it' && <WhereIsItScreen currentUser={props.currentUser} />}
                 {MODULE_INVENTORY_DISPATCH && props.activeTab === 'Stocktake' && (props.currentUser.role === UserRole.ADMIN || props.currentUser.role === UserRole.MANAGER || props.currentUser.role === UserRole.WAREHOUSE) && <StocktakePage currentUser={props.currentUser} products={props.products} />}
                 {MODULE_INVENTORY_DISPATCH && props.activeTab === 'Pick Queue' && <PickQueueView currentUser={props.currentUser} />}
                 {MODULE_INVENTORY_DISPATCH && props.activeTab === 'Dispatched' && <DispatchedOrdersView orders={props.allOrders} currentUser={props.currentUser} onViewDetail={props.onViewOrderDetail} />}
                 {MODULE_INVENTORY_DISPATCH && props.activeTab === 'Documents' && (props.currentUser.role === UserRole.ADMIN || props.currentUser.role === UserRole.MANAGER || props.currentUser.role === UserRole.WAREHOUSE) && <DocumentsView />}
+                {MODULE_INVENTORY_DISPATCH && OfficeDifferencesView && props.activeTab === 'Differences' && (props.currentUser.role === UserRole.ADMIN || props.currentUser.role === UserRole.MANAGER) && <OfficeDifferencesView />}
                 {MODULE_INVENTORY_DISPATCH && props.activeTab === 'Warehouse' && (props.currentUser.role === UserRole.ADMIN || props.currentUser.role === UserRole.MANAGER || props.currentUser.role === UserRole.WAREHOUSE) && <WarehousePage currentUser={props.currentUser} onOpenDesigner={props.currentUser.role === UserRole.ADMIN ? openDesigner : undefined} onNavigateSetup={openSetupTarget} />}
                 {MODULE_FIELD_OPS && props.activeTab === 'Scheduled Visits' && props.routes && props.onSetRoutes && props.addToast && (
                     <ScheduledVisitsAdmin routes={props.routes} users={props.users} hoReCas={props.hoReCas} visits={props.visits ?? []} currentUser={props.currentUser} onSetRoutes={props.onSetRoutes} addToast={props.addToast} />
@@ -203,7 +209,7 @@ const AdminView: React.FC<AdminViewProps> = (props) => {
                     <WalkInReviewTab hoReCas={props.hoReCas} users={props.users} currentUser={props.currentUser} addToast={props.addToast} />
                 )}
                 {props.activeTab === 'Users' && props.currentUser.role === UserRole.ADMIN && <UserAdmin users={props.users} onAddUser={props.onAddUser} onUpdateUser={props.onUpdateUser} onDeleteUser={props.onDeleteUser} />}
-                {props.activeTab === 'Suppliers' && props.currentUser.role === UserRole.ADMIN && <SupplierAdmin suppliers={props.suppliers} products={props.products} onAddSupplier={props.onAddSupplier} onUpdateSupplier={props.onUpdateSupplier} onDeleteSupplier={props.onDeleteSupplier} onSaveProductSupplierLinks={props.onSaveProductSupplierLinks} />}
+                {props.activeTab === 'Suppliers' && (props.currentUser.role === UserRole.ADMIN || props.currentUser.role === UserRole.MANAGER) && <SupplierAdmin suppliers={props.suppliers} products={props.products} onAddSupplier={props.onAddSupplier} onUpdateSupplier={props.onUpdateSupplier} onDeleteSupplier={props.onDeleteSupplier} onSaveProductSupplierLinks={props.onSaveProductSupplierLinks} />}
                 {props.activeTab === 'Settings' && props.currentUser.role === UserRole.ADMIN && (
                     <SettingsView
                         hoReCas={props.hoReCas}

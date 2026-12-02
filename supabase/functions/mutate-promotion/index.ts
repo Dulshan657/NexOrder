@@ -4,12 +4,13 @@
 //
 // Business rules:
 //   - start_date <= end_date (when both are provided)
-//   - percent_off in 0–100 (when provided)
+//   - promotionProblem in _shared/promotionBody.ts, which the form also runs
 //   - If the promotion type is 'bogo' and bogo_config.buyProductId resolves to a
 //     product with carton_size <= 1, and the caller requests applies_to='carton',
-//     the write is rejected.
-//   - A promotion that has already been applied to at least one non-cancelled
-//     order is immutable: update and delete are both blocked (409 CONFLICT).
+//     the write is rejected. The app never sends applies_to, so today this cannot fire.
+//   - A promotion recorded on at least one non-cancelled order is immutable: update and
+//     delete are blocked (409 CONFLICT), except a change to is_active alone. Orders record every
+//     promotion they used from NX-0028, and bundles under an older key before it.
 
 // deno-lint-ignore-file no-explicit-any
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts'
@@ -21,53 +22,13 @@ import { checkRateLimit } from '../_shared/rateLimit.ts'
 import { logAuditEvent } from '../_shared/audit.ts'
 import { corsHeadersFor } from '../_shared/cors.ts'
 import { requireModule } from '../_shared/modules.ts'
+import { buildPromotionInputSchema, isOnOffOnly, promotionProblem } from '../_shared/promotionBody.ts'
 
 const ALLOWED: ReadonlyArray<UserRole> = ['Admin', 'Manager']
 
 // ---- Zod helpers ----
 
-const promotionTypeEnum = z.enum(['percentage', 'fixed_price', 'bogo', 'bundle', 'clearance'])
-
-// Shared promotion body — all fields optional for partial update
-const promotionBodySchema = z.object({
-  name: z.string().min(1).optional(),
-  description: z.string().nullable().optional(),
-  type: promotionTypeEnum.optional(),
-  percent_off: z.number().min(0).max(100).nullable().optional(),
-  fixed_price: z.number().min(0).nullable().optional(),
-  bogo_config: z.unknown().nullable().optional(),
-  bundle_config: z.unknown().nullable().optional(),
-  clearance_percent: z.number().min(0).max(100).nullable().optional(),
-  scope: z.unknown().optional(),
-  targeting: z.unknown().optional(),
-  min_order_value: z.number().min(0).nullable().optional(),
-  stack_with_horeca_pricing: z.boolean().optional(),
-  start_date: z.string().nullable().optional(),
-  end_date: z.string().nullable().optional(),
-  is_active: z.boolean().optional(),
-  created_by: z.string().optional(),
-  priority: z.number().int().optional(),
-  // Frontend-level field captured in spec; not a DB column — used for carton check
-  applies_to: z.enum(['unit', 'carton']).optional(),
-})
-
-// Required fields when creating
-const promotionCreateBodySchema = promotionBodySchema.extend({
-  name: z.string().min(1),
-  type: promotionTypeEnum,
-  scope: z.unknown(),
-  targeting: z.unknown(),
-  stack_with_horeca_pricing: z.boolean(),
-  is_active: z.boolean(),
-  created_by: z.string(),
-  priority: z.number().int(),
-})
-
-const inputSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('create'), data: promotionCreateBodySchema }),
-  z.object({ action: z.literal('update'), id: z.string().uuid(), data: promotionBodySchema }),
-  z.object({ action: z.literal('delete'), id: z.string().uuid() }),
-])
+const inputSchema = buildPromotionInputSchema(z)
 
 // ---- Helpers ----
 
@@ -81,46 +42,33 @@ async function assertNotUsedInOrders(
   admin: SupabaseClient,
   promoId: string,
 ): Promise<void> {
-  // applied_promotions stores a JSON array. We check if any element contains
-  // the promoId using the Postgres JSONB containment operator via a raw RPC
-  // or a filter. supabase-js doesn't expose @> natively, so we use a stored
-  // procedure approach via .rpc, or fall back to fetching rows and filtering
-  // in JS. Using count + filter is safer for correctness.
-  //
-  // We use textSearch via .ilike on the JSON cast for simplicity:
-  // applied_promotions::text ILIKE '%<promoId>%'
-  // This may have false positives for overlapping UUID substrings, which is
-  // effectively impossible but we double-check the actual JSON value too.
-  const { data, error } = await admin
-    .from('orders')
-    .select('id, applied_promotions')
-    .neq('status', 'cancelled')
-    .not('applied_promotions', 'is', null)
+  // A JSON string, not an array: given an array, supabase-js writes a Postgres array literal,
+  // which is not jsonb. Asking about this promotion, rather than reading every order that has
+  // one and filtering, is what stops the row cap hiding a use.
+  const results = await Promise.all(
+    ['promotionId', 'promoId'].map((key) =>
+      admin
+        .from('orders')
+        .select('id', { count: 'exact' })
+        .neq('status', 'cancelled')
+        .contains('applied_promotions', JSON.stringify([{ [key]: promoId }]))
+        .limit(1),
+    ),
+  )
 
-  if (error) {
-    throw new EdgeFunctionError('INTERNAL', `Failed to query orders: ${error.message}`)
+  const failed = results.find((r) => r.error)
+  if (failed?.error) {
+    throw new EdgeFunctionError('INTERNAL', `Failed to query orders: ${failed.error.message}`)
   }
 
-  const usedInOrders = (data ?? []).filter((row: any) => {
-    const ap = row.applied_promotions
-    if (!ap) return false
-    // applied_promotions is a JSON array of objects; each may have promoId or promotionId
-    if (Array.isArray(ap)) {
-      return ap.some(
-        (entry: any) =>
-          entry?.promoId === promoId ||
-          entry?.promotionId === promoId ||
-          entry?.id === promoId,
-      )
-    }
-    return false
-  })
+  const usedInOrderCount = results.reduce((sum, r) => sum + (r.count ?? 0), 0)
+  const firstOrderId = results.flatMap((r) => (r.data ?? []) as Array<{ id: string }>)[0]?.id
 
-  if (usedInOrders.length > 0) {
+  if (usedInOrderCount > 0) {
     throw new EdgeFunctionError(
       'CONFLICT',
       'This promotion has already been applied to confirmed orders and cannot be modified or deleted',
-      { usedInOrderCount: usedInOrders.length, firstOrderId: usedInOrders[0].id },
+      { usedInOrderCount, firstOrderId },
     )
   }
 }
@@ -215,11 +163,14 @@ serve(async (req: Request) => {
     if (input.action === 'create') {
       const d = input.data as any
 
+      const problem = promotionProblem(d)
+      if (problem) throw new EdgeFunctionError('INVALID_INPUT', problem)
+
       // Date range validation
       const startDate = parseDateOrNull(d.start_date)
       const endDate = parseDateOrNull(d.end_date)
       if (startDate && endDate && startDate > endDate) {
-        throw new EdgeFunctionError('INVALID_INPUT', 'start_date must be on or before end_date')
+        throw new EdgeFunctionError('INVALID_INPUT', 'The start date must be on or before the end date.')
       }
 
       // Carton validation
@@ -230,7 +181,8 @@ serve(async (req: Request) => {
 
       const { data: createdRow, error: insertError } = await admin
         .from('promotions')
-        .insert(insertData as any)
+        // The server decides both. promotions.id is text with no default.
+        .insert({ ...insertData, id: crypto.randomUUID(), created_by: auth.userId } as any)
         .select()
         .single()
 
@@ -271,17 +223,24 @@ serve(async (req: Request) => {
 
       const beforeData = existingRow as Record<string, unknown>
 
-      // Immutability check
-      await assertNotUsedInOrders(admin, input.id)
-
       const d = input.data as any
 
-      // Date range validation — merge with existing values
+      // Immutability check. Turning a used promotion off or on is still allowed: it rewrites
+      // nothing on those orders, and without it a used promotion could never be stopped.
+      if (!isOnOffOnly(d)) await assertNotUsedInOrders(admin, input.id)
+
       const existing = existingRow as any
+
+      if (!isOnOffOnly(d)) {
+        const problem = promotionProblem({ ...existing, ...d })
+        if (problem) throw new EdgeFunctionError('INVALID_INPUT', problem)
+      }
+
+      // Date range validation — merge with existing values
       const startDate = parseDateOrNull(d.start_date !== undefined ? d.start_date : existing.start_date)
       const endDate = parseDateOrNull(d.end_date !== undefined ? d.end_date : existing.end_date)
       if (startDate && endDate && startDate > endDate) {
-        throw new EdgeFunctionError('INVALID_INPUT', 'start_date must be on or before end_date')
+        throw new EdgeFunctionError('INVALID_INPUT', 'The start date must be on or before the end date.')
       }
 
       // Carton validation — merge with existing values

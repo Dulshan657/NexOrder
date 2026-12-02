@@ -14,14 +14,9 @@
   },
   "components/ActionItemsBoard.tsx": {
     "jsx-a11y/click-events-have-key-events": {
-      "count": 3
+      "count": 2
     },
     "jsx-a11y/no-static-element-interactions": {
-      "count": 3
-    }
-  },
-  "components/AdminDashboard.tsx": {
-    "jsx-a11y/control-has-associated-label": {
       "count": 2
     }
   },
@@ -50,7 +45,7 @@
   },
   "components/HoReCaListView.tsx": {
     "jsx-a11y/control-has-associated-label": {
-      "count": 2
+      "count": 1
     }
   },
   "components/HoReCaSearchDropdown.tsx": {
@@ -96,11 +91,6 @@
   "components/ProductForm.tsx": {
     "jsx-a11y/control-has-associated-label": {
       "count": 13
-    }
-  },
-  "components/PromotionAdmin.tsx": {
-    "jsx-a11y/control-has-associated-label": {
-      "count": 1
     }
   },
   "components/PromotionForm.tsx": {
@@ -156,14 +146,6 @@
   "components/admin/CodePatternSection.tsx": {
     "jsx-a11y/control-has-associated-label": {
       "count": 2
-    }
-  },
-  "components/admin/InventoryDispatchSection.tsx": {
-    "jsx-a11y/click-events-have-key-events": {
-      "count": 1
-    },
-    "jsx-a11y/no-static-element-interactions": {
-      "count": 1
     }
   },
   "components/admin/LabelPrintingSection.tsx": {

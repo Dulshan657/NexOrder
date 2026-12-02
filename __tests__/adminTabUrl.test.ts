@@ -46,9 +46,12 @@ describe('roleCanOpenTab', () => {
     // AdminView gates these on ADMIN; without the check a deep link is a blank page.
     expect(roleCanOpenTab('Manager', 'Settings')).toBe(false)
     expect(roleCanOpenTab('Manager', 'Users')).toBe(false)
-    expect(roleCanOpenTab('Manager', 'Suppliers')).toBe(false)
     expect(roleCanOpenTab('Manager', 'Audit Log')).toBe(false)
-    expect(roleCanOpenTab('Manager', 'Promotions')).toBe(false)
+  })
+
+  it('lets Manager open Promotions and Suppliers', () => {
+    expect(roleCanOpenTab('Manager', 'Promotions')).toBe(true)
+    expect(roleCanOpenTab('Manager', 'Suppliers')).toBe(true)
   })
 
   it('lets Manager open the views it owns', () => {
@@ -62,6 +65,12 @@ describe('roleCanOpenTab', () => {
     expect(roleCanOpenTab('Warehouse', 'Warehouse')).toBe(true)
     expect(roleCanOpenTab('Warehouse', 'Products')).toBe(false)
     expect(roleCanOpenTab('Warehouse', 'Settings')).toBe(false)
+  })
+
+  it('a Warehouse user can open Where is it', () => {
+    expect(roleCanOpenTab('Warehouse', 'Where is it')).toBe(true)
+    expect(roleCanOpenTab('Manager', 'Where is it')).toBe(true)
+    expect(ADMIN_TAB_LABELS['Where is it']).toBe('Where is it?')
   })
 
   it('gives an unknown role nothing', () => {

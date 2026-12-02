@@ -37,10 +37,12 @@ export type AdminTab =
   | 'Putaway'
   | 'Replenishment'
   | 'Off-home'
+  | 'Where is it'
   | 'Stocktake'
   | 'Pick Queue'
   | 'Dispatched'
   | 'Documents'
+  | 'Differences'
   | 'Warehouse'
   | 'Scheduled Visits'
   | 'Walk-in Review'
@@ -66,10 +68,12 @@ export const ADMIN_TABS: ReadonlyArray<AdminTab> = [
   'Putaway',
   'Replenishment',
   'Off-home',
+  'Where is it',
   'Stocktake',
   'Pick Queue',
   'Dispatched',
   'Documents',
+  'Differences',
   'Warehouse',
   'Scheduled Visits',
   'Walk-in Review',
@@ -114,10 +118,12 @@ export const ADMIN_TAB_LABELS: Record<AdminTab, string> = {
   Putaway: 'Putaway',
   Replenishment: 'Replenishment',
   'Off-home': 'Off-home',
+  'Where is it': 'Where is it?',
   Stocktake: 'Stocktake',
   'Pick Queue': 'Pick Queue',
   Dispatched: 'Dispatched',
   Documents: 'Documents',
+  Differences: 'Differences',
   Warehouse: 'Warehouse',
   'Scheduled Visits': 'Scheduled Visits',
   'Walk-in Review': 'Walk-in Review',
@@ -184,10 +190,12 @@ const TAB_MODULES: Partial<Record<AdminTab, ModuleName>> = {
   Putaway: 'inventory_dispatch',
   Replenishment: 'inventory_dispatch',
   'Off-home': 'inventory_dispatch',
+  'Where is it': 'inventory_dispatch',
   Stocktake: 'inventory_dispatch',
   'Pick Queue': 'inventory_dispatch',
   Dispatched: 'inventory_dispatch',
   Documents: 'inventory_dispatch',
+  Differences: 'inventory_dispatch',
   Warehouse: 'inventory_dispatch',
 }
 
@@ -238,24 +246,29 @@ const TABS_BY_ROLE: Record<string, ReadonlyArray<AdminTab>> = {
   Admin: ADMIN_TABS,
   Manager: [
     'Dashboard',
+    'Shop',
     'Products',
     'HoReCa',
     'HoReCa Insights',
     'New Order',
     'Order Import',
+    'Promotions',
     'Accounts',
     'Stock',
     'Receiving',
     'Putaway',
     'Replenishment',
     'Off-home',
+    'Where is it',
     'Stocktake',
     'Pick Queue',
     'Dispatched',
     'Documents',
+    'Differences',
     'Warehouse',
     'Scheduled Visits',
     'Walk-in Review',
+    'Suppliers',
     'PO Inbox',
   ],
   Warehouse: [
@@ -265,6 +278,7 @@ const TABS_BY_ROLE: Record<string, ReadonlyArray<AdminTab>> = {
     'Putaway',
     'Replenishment',
     'Off-home',
+    'Where is it',
     'Stocktake',
     'Stock',
     'Documents',

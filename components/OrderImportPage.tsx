@@ -37,8 +37,19 @@ import {
   FileText,
   ExternalLink,
   Truck,
+  Upload,
 } from 'lucide-react';
+import { Button } from './ui/Button';
 import { SortableHeader } from './ui/SortableHeader';
+import { PageFrame } from './ui/PageFrame';
+import { PageHeader } from './ui/PageHeader';
+import { PageTabs } from './ui/PageTabs';
+import { ADMIN_TAB_LABELS } from '../lib/adminTabUrl';
+import {
+  clearRequestedOrderImportTab,
+  peekRequestedOrderImportTab,
+  type OrderImportTab,
+} from '../lib/orderImportHandoff';
 import { ErrorBoundary } from './ErrorBoundary';
 import { lazyWithRetry } from '../lib/lazyWithRetry';
 import { MODULE_SHOP } from '../lib/modules';
@@ -46,6 +57,9 @@ import { MODULE_SHOP } from '../lib/modules';
 // Kitchen QR orders held for approval. Gated at the declaration, so a tenant
 // without the shop module (Amadiya) ships no chunk for it.
 const PendingQrRequests = MODULE_SHOP ? lazyWithRetry(() => import('./qr/PendingQrRequests')) : null;
+
+// Only Admin and Manager open this, so nobody else downloads its chunk.
+const ImportPoView = lazyWithRetry(() => import('./admin/ImportPoView'));
 
 // ---------------------------------------------------------------------------
 // Types
@@ -64,9 +78,11 @@ interface OrderImportPageProps {
   /** Order id to scroll into view and flash with a brief emerald ring. */
   highlightOrderId?: string | null;
   onClearHighlightOrderId?: () => void;
+  /** Tab to open on (NX-0042: the dashboard's pipeline opens the tab holding a stage's orders). */
+  initialTab?: ActiveTab;
 }
 
-type ActiveTab = 'received' | 'inProgress' | 'completed';
+type ActiveTab = OrderImportTab;
 type SortColumn = 'date' | 'total' | 'status' | 'horeca' | 'payment';
 type SortDirection = 'asc' | 'desc';
 type PaymentFilterValue = 'all' | PaymentDisplayState;
@@ -205,6 +221,7 @@ const OrderImportPage: React.FC<OrderImportPageProps> = ({
   onBack,
   highlightOrderId = null,
   onClearHighlightOrderId,
+  initialTab,
 }) => {
   // Demo persona: relabel "HoReCa" → the client's word and hide pre-seeded orders.
   const demoPersona = getDemoPersona(currentUser);
@@ -212,7 +229,11 @@ const OrderImportPage: React.FC<OrderImportPageProps> = ({
   const customerLabelPlural = demoPersona?.customerLabelPlural ?? 'HoReCa';
 
   // Tab
-  const [activeTab, setActiveTab] = useState<ActiveTab>('received');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(
+    () => initialTab ?? peekRequestedOrderImportTab() ?? 'received',
+  );
+  // The dashboard's request is one-shot: the next visit opens on the default.
+  useEffect(() => { clearRequestedOrderImportTab(); }, []);
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -243,6 +264,7 @@ const OrderImportPage: React.FC<OrderImportPageProps> = ({
 
   // Stock-assignment modal: which Receiving order is staff currently processing.
   const [processingOrder, setProcessingOrder] = useState<Order | null>(null);
+  const [importPoOpen, setImportPoOpen] = useState(false);
 
   const isAdminOrManager = canAdvanceStatus(currentUser);
   const isCustomer = currentUser.role === UserRole.CUSTOMER;
@@ -607,22 +629,32 @@ const OrderImportPage: React.FC<OrderImportPageProps> = ({
   // ---------------------------------------------------------------------------
 
   return (
-    <div className="bg-white min-h-svh p-4 sm:p-6 lg:p-8 space-y-5 sm:space-y-6 font-sans">
+    <PageFrame>
+      <PageHeader
+        title={ADMIN_TAB_LABELS['Order Import']}
+        description="Review incoming orders and move them through to completion."
+        actions={!isCustomer ? (
+          <>
+            {isAdminOrManager && (
+              <Button variant="secondary" size="sm" icon={<Upload className="h-4 w-4" />} onClick={() => setImportPoOpen(true)}>
+                Import PO
+              </Button>
+            )}
+            <button
+              onClick={onBack}
+              className="px-3 py-1.5 touch-target-y text-sm font-medium text-stone-500 hover:text-stone-900 transition-colors cursor-pointer"
+            >
+              &larr; Back
+            </button>
+          </>
+        ) : undefined}
+      />
 
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-lg sm:text-xl font-display font-bold text-stone-900 tracking-tight">
-          Order Import
-        </h1>
-        {!isCustomer && (
-          <button
-            onClick={onBack}
-            className="text-sm font-medium text-stone-500 hover:text-stone-900 transition-colors cursor-pointer"
-          >
-            &larr; Back
-          </button>
-        )}
-      </div>
+      {importPoOpen && (
+        <Suspense fallback={null}>
+          <ImportPoView onClose={() => setImportPoOpen(false)} />
+        </Suspense>
+      )}
 
       {/* Kitchen QR orders awaiting approval. Admin/Manager see every venue; a rep sees
           their assigned venues (RLS narrows the list, not this component). */}
@@ -634,42 +666,12 @@ const OrderImportPage: React.FC<OrderImportPageProps> = ({
         </ErrorBoundary>
       )}
 
-      {/* Tabs */}
-      <div className="border-b border-stone-200">
-        <nav className="-mb-px flex justify-center gap-0" aria-label="Order workflow tabs">
-          {ALL_TABS.map((tab) => {
-            const isActive = activeTab === tab;
-            const count = tabCounts[tab];
-            return (
-              <button
-                key={tab}
-                onClick={() => handleTabChange(tab)}
-                className={`
-                  relative px-5 py-3 text-sm font-medium border-b-2 transition-colors duration-150 cursor-pointer whitespace-nowrap
-                  ${isActive
-                    ? 'border-blue-600 text-blue-600'
-                    : 'border-transparent text-stone-500 hover:text-stone-700 hover:border-stone-300'}
-                `}
-                aria-selected={isActive}
-                role="tab"
-              >
-                <span className="inline-flex items-center gap-2">
-                  {TAB_LABELS[tab]}
-                  <span
-                    className={`inline-flex items-center justify-center rounded-full text-xs font-semibold px-2 py-0.5 min-w-[20px] tabular-nums
-                      ${isActive
-                        ? 'bg-blue-100 text-blue-700'
-                        : 'bg-stone-200 text-stone-600'}
-                    `}
-                  >
-                    {count}
-                  </span>
-                </span>
-              </button>
-            );
-          })}
-        </nav>
-      </div>
+      <PageTabs
+        ariaLabel="Order workflow tabs"
+        tabs={ALL_TABS.map((tab) => ({ id: tab, label: TAB_LABELS[tab], badge: tabCounts[tab] }))}
+        activeId={activeTab}
+        onChange={handleTabChange}
+      />
 
       {/* Filters */}
       <div className="bg-white rounded-xl border border-stone-200/60 shadow-card overflow-hidden">
@@ -1388,7 +1390,7 @@ const OrderImportPage: React.FC<OrderImportPageProps> = ({
           });
         }}
       />
-    </div>
+    </PageFrame>
   );
 };
 

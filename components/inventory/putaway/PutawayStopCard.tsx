@@ -22,14 +22,26 @@
 // error. The walker can see that the assigned bay is full or blocked, and the
 // next one along is the right answer. The card warns, names both bins, and
 // records where it actually went.
+//
+// The exception is a task sent to the product's HOME bin (NX-0032). While a home
+// has room putaway must land there, and the server refuses anything else, so the
+// card says so at the bin scan and stays there for a rescan, instead of letting
+// the walker enter a count only to be refused at Confirm. Overflow and engine
+// tasks keep the rule above.
+//
+// NX-0033: an OVERFLOW line (the home was full) waits for a yes, and scanning the
+// bin it names confirms it. A Manager or Admin can give a product with NO home one:
+// the stop retargets to the chosen bin and the home is set when the stock lands
+// (make_home). Presentation lives in Stop*.tsx / GiveHome*.tsx, rules in walkStops.ts.
 
-import React, { useId, useMemo, useState } from 'react'
-import { AlertTriangle, ArrowRight, Check, Layers, PackageCheck, Printer, Undo2, X } from 'lucide-react'
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { AlertTriangle, Layers, PackageCheck, Printer, Undo2, X } from 'lucide-react'
 import { ScanField } from '@/components/ui/ScanField'
 import { Callout } from '@/components/ui'
 import { useScanFlash } from '@/lib/scan/useScanFlash'
 import { checkPutawayScan } from '@/supabase/functions/_shared/putawayScanCheck'
-import { useCompletePutaway, useUnassignPutaway } from '@/hooks/queries/usePutawayWalk'
+import { normalizeScan } from '@/supabase/functions/_shared/scanNormalize'
+import { useCompletePutaway, useConfirmOverflow, useUnassignPutaway } from '@/hooks/queries/usePutawayWalk'
 import { usePrintPlateLabels } from '@/hooks/queries/usePalletBreakdown'
 import { useToastActions } from '@/hooks/useToasts'
 import { CompletePutawayError } from '@/services/supabase/putawayService'
@@ -46,6 +58,14 @@ import {
 } from '@/lib/putawayIdentity'
 import { describeQuantity, trimNumber } from './putawayFormat'
 import { PalletBreakdownSheet } from './PalletBreakdownSheet'
+import { StopCollapsedRow } from './StopCollapsedRow'
+import { StopDestination } from './StopDestination'
+import { StopProgressRail } from './StopProgressRail'
+import { GiveHomeOffer } from './GiveHomeOffer'
+import { GiveHomeSheet } from './GiveHomeSheet'
+import { WrongProductSheet } from './WrongProductSheet'
+import { homeTargetCopy, isOverflowConfirmStop, overflowConfirmCopy } from './walkStops'
+import type { HomeBinChoice } from '@/services/supabase/homeBinHealthService'
 
 interface PutawayStopCardProps {
   row: PendingPutawayRow
@@ -61,12 +81,27 @@ interface PutawayStopCardProps {
   /** Needed by the break-down sheet, which scopes its bin picker and its engine
    *  suggestions to this site. */
   warehouseId: number
+  /** A Manager or Admin: a stop for a product with no home bin may offer to
+   *  give it one. The server refuses anyone else; this only hides the offer. */
+  canSetHome?: boolean
+  /** The stop's bin is in a hold (quarantine) zone, so the line is held (I1).
+   *  A held line never offers a home: its stock may only go to a hold bin, and
+   *  a hold bin is never a home. The walk passes true while it cannot tell yet.
+   *  The server refuses make_home on a held line anyway; this only hides the
+   *  offer. */
+  binHeld?: boolean
   /** Other queued tasks for this SAME product whose plates are also unlabelled.
    *  A product barcode identifies the SKU and nothing finer, so when two such
    *  plates are in the walk at once the evidence genuinely cannot say which one
    *  is in the operator's hands. The card says so rather than implying a
    *  certainty it does not have. Computed by the walk, which holds every stop. */
   unlabelledTwins: ReadonlyArray<{ huCode: string; quantity: number }>
+  /** NX-0049: asks the server whether it would refuse this line at the scanned
+   *  location (the home rule, then one product per location), so the refusal
+   *  shows at the scan and not after Confirm. Resolves to the refusal text or
+   *  null. Advice only: complete-putaway judges again under its row lock, so a
+   *  check that fails does not stop the walker. Absent = no check. */
+  checkLocation?: (recommendationId: number, locationCode: string) => Promise<string | null>
   onActivate: () => void
   onDone: () => void
 }
@@ -77,15 +112,12 @@ type Step = 'idle' | 'identify' | 'bin' | 'qty'
 // component's props do not include `key`, and the walk renders these in a list.
 export const PutawayStopCard: React.FC<PutawayStopCardProps> = ({
   row, bin, sequence, legDistanceM, reachable, active, disabled, warehouseId,
-  unlabelledTwins, onActivate, onDone,
+  canSetHome = false, binHeld = false, unlabelledTwins, checkLocation, onActivate, onDone,
 }) => {
-  // The scan identity. Every scan check, placeholder and refusal message below
-  // quotes this rather than the friendly name — the operator is matching a
-  // string against the big text on a sticker, and that text is the code.
-  const binCode = bin.code
   const { addToast } = useToastActions()
   const complete = useCompletePutaway()
   const unassign = useUnassignPutaway()
+  const confirmOverflow = useConfirmOverflow()
   const print = usePrintPlateLabels()
 
   const [step, setStep] = useState<Step>('idle')
@@ -109,10 +141,51 @@ export const PutawayStopCard: React.FC<PutawayStopCardProps> = ({
   // Set when the server refuses a level-role mismatch; the operator can force it.
   const [roleGate, setRoleGate] = useState<string | null>(null)
   const [breakingDown, setBreakingDown] = useState(false)
+  // NX-0050: "Not this product?" is open.
+  const [wrongProduct, setWrongProduct] = useState(false)
+  // The walker's bin scan said yes to this overflow bin (NX-0033). The row prop
+  // only catches up once the walk has refetched, so the card remembers it
+  // meanwhile and does not go back to asking.
+  const [overflowConfirmed, setOverflowConfirmed] = useState(false)
+  // Giving a product with no home one (NX-0033, G4). `homeOffer`: the chooser is
+  // open, or the manager said "Not now". `homeTarget`: the bin they chose, which
+  // the stop is retargeted to; the home is only SET when the stock lands there,
+  // in the same transaction (make_home), so neither outlives the stop.
+  const [homeOffer, setHomeOffer] = useState<'open' | 'declined' | null>(null)
+  const [homeTarget, setHomeTarget] = useState<HomeBinChoice | null>(null)
+  const rootRef = useRef<HTMLDivElement | null>(null)
   const qtyFieldId = useId()
+  // The bin this stop is at: the one it was sent to, or the one a manager chose
+  // as the product's home. The scan identity. Every scan check, placeholder and
+  // refusal message below quotes this rather than the friendly name — the
+  // operator is matching a string against the big text on a sticker, and that
+  // text is the code.
+  const shownBin: DisplayLocation = homeTarget
+    ? { code: homeTarget.binCode, name: homeTarget.binName, isActive: true }
+    : bin
+  const binCode = shownBin.code
 
   const name = row.product?.name ?? `Product #${row.productId}`
   const qtyLabel = describeQuantity(row.quantity, row.product)
+  const isHomeTask =
+    row.suggestionSource === 'home' &&
+    row.recommendedLocationId != null &&
+    row.assignedLocationId === row.recommendedLocationId
+  // A loose line whose home was full: scanning its suggested bin is the yes.
+  const awaitingConfirm = isOverflowConfirmStop(row) && !overflowConfirmed
+  const confirmCopy = overflowConfirmCopy(binCode)
+  const sku = row.product?.sku ?? name
+  const homeCopy = homeTarget ? homeTargetCopy(homeTarget.binCode, sku) : null
+  // Only a Manager or Admin may give a product a home, and only while it has none
+  // NOW: `homeLocationId` is read with the walk, so a home set meanwhile (from
+  // this walk, a sibling line or remainder of the SKU, the desk's editor) stops
+  // the offer once the walk refreshes. The planner's `engine` tag would not: it
+  // says what was true when the line was made. Unknown (undefined) is not none.
+  // A pallet is not held to a home, an overflow line's product has one, and a
+  // held line goes to a hold bin, which is never a home (I1).
+  const offersHome = canSetHome && row.homeLocationId === null
+    && !row.unitLoad && !isOverflowConfirmStop(row) && !binHeld
+    && homeTarget === null && homeOffer !== 'declined'
 
   // The code is the hero on this card and the name is the supporting line — the
   // reverse of how `locationDisplay` orders them, and deliberately so. That module
@@ -121,7 +194,7 @@ export const PutawayStopCard: React.FC<PutawayStopCardProps> = ({
   // `locationTitle` falls back to the code when the name says nothing, so guard
   // against printing the same string twice — that is exactly what
   // `locationSubtitle` returning '' exists to prevent.
-  const binName = locationTitle(bin)
+  const binName = locationTitle(shownBin)
   const hasBinName = binName !== binCode
 
   const context = useMemo(
@@ -161,7 +234,16 @@ export const PutawayStopCard: React.FC<PutawayStopCardProps> = ({
     setQty('')
     setError(null)
     setRoleGate(null)
+    setHomeOffer(null)
+    setHomeTarget(null)
   }
+
+  // Choosing a home swaps the sheet for the stop's scan field. A scan only
+  // reaches the FOCUSED field, so put the focus back where the gun is aimed:
+  // after the sheet's own cleanup, which hands it to a button that is gone.
+  useEffect(() => {
+    if (homeTarget) rootRef.current?.querySelector<HTMLInputElement>('[data-scan-field]')?.focus()
+  }, [homeTarget])
 
   const start = () => {
     setError(null)
@@ -220,13 +302,88 @@ export const PutawayStopCard: React.FC<PutawayStopCardProps> = ({
     }
   }
 
-  const onBinScan = (raw: string) => {
+  // NX-0049: the latest location check wins. A scan made while an earlier check
+  // is still out supersedes it, so a slow refusal can never land on a stop that
+  // a later scan already moved on to the count.
+  const checkSeq = useRef(0)
+
+  const onBinScan = async (raw: string) => {
+    const seq = ++checkSeq.current
     const verdict = checkPutawayScan(context, { ...evidence, locationCode: raw }, row.quantity)
     if (verdict.ok === false) {
       setError(verdict.message)
       setScannedBin('')
       signalFlash('reject')
       return
+    }
+    // A task the planner sent to the product's HOME goes there or is refused
+    // (NX-0032): do not advance to the count with the wrong bay. Only while the
+    // task still points at that suggested bin: a desk that assigned it elsewhere
+    // made its own call, and the server judges that against the room at the home.
+    if (isHomeTask && verdict.placedElsewhere) {
+      setError(`This product's home location is ${binCode}. Scan ${binCode}.`)
+      setScannedBin('')
+      signalFlash('reject')
+      return
+    }
+    // A chosen home is the bin this stock is going to (NX-0033): it becomes the
+    // home when it lands, so the engine's bay is no longer an option.
+    if (homeCopy && verdict.placedElsewhere) {
+      setError(homeCopy.wrongBin)
+      setScannedBin('')
+      signalFlash('reject')
+      return
+    }
+    // An overflow line waits for a yes (NX-0033), and only the bin it names can
+    // give it: another bay is left for the desk, not decided here. The server
+    // compares the scanned bin with the line's own under its row lock, so a desk
+    // redirect that landed after this walk loaded is refused, in its words.
+    if (awaitingConfirm) {
+      if (verdict.placedElsewhere || row.recommendedLocationId == null) {
+        setError(confirmCopy.wrongBin)
+        setScannedBin('')
+        signalFlash('reject')
+        return
+      }
+      if (confirmOverflow.isPending) return
+      try {
+        // The code as scanned (M1), not the card's idea of the bin: the server
+        // resolves it and compares it with the line's own bin under the lock.
+        await confirmOverflow.mutateAsync({
+          recommendationId: row.id,
+          locationCode: normalizeScan(raw),
+        })
+      } catch (e) {
+        // Shown as the server wrote it, where the walker is looking and as a toast
+        // too, because the refresh the hook triggers can take this stop away (a
+        // desk redirect puts the line back on the Assign tab). The card stays on
+        // the bin step: whatever the refreshed stop turns out to be, it is
+        // scanned from here.
+        const message = e instanceof Error ? e.message : 'Could not confirm the location, try again.'
+        setError(message)
+        setScannedBin('')
+        signalFlash('reject')
+        addToast(message, 'error')
+        return
+      }
+      setOverflowConfirmed(true)
+      addToast(confirmCopy.confirmed, 'success')
+    } else if (checkLocation) {
+      // NX-0049: would the server refuse this location? Asked here so the walker
+      // reads it before counting. A confirm stop was already judged above.
+      let refusal: string | null = null
+      try {
+        refusal = await checkLocation(row.id, normalizeScan(raw))
+      } catch (e) {
+        console.warn('[PutawayStopCard] location check failed; the server checks again at Confirm', e)
+      }
+      if (seq !== checkSeq.current) return
+      if (refusal) {
+        setError(refusal)
+        setScannedBin('')
+        signalFlash('reject')
+        return
+      }
     }
     setError(null)
     // A DIFFERENT bin is accepted here on purpose — the operator is standing at
@@ -255,6 +412,10 @@ export const PutawayStopCard: React.FC<PutawayStopCardProps> = ({
         recommendationId: row.id,
         quantity: placed < row.quantity ? placed : undefined,
         roleOverride: roleOverride || undefined,
+        // Only with a home chosen: the server sets it in the same transaction as
+        // the move, and refuses a bin that can't be one (or a product that has
+        // meanwhile got one) in words the catch below shows as they are.
+        ...(homeTarget ? { makeHome: true } : {}),
         // No actualLocationId: the scanned code is authoritative and the server
         // resolves it, so a stale client-side location list can't misdirect stock.
         // productCode is carried as well as the plate — the server has always
@@ -267,14 +428,24 @@ export const PutawayStopCard: React.FC<PutawayStopCardProps> = ({
           ...evidence,
         },
       })
-      addToast(
-        result.remainderQty > 0
-          ? `Placed in ${result.actualLocationCode} — ${trimNumber(result.remainderQty)} still to carry`
-          : result.placedElsewhere
-            ? `Placed in ${result.actualLocationCode} instead of ${binCode} — recorded`
-            : `Placed in ${result.actualLocationCode}`,
-        result.placedElsewhere ? 'info' : 'success',
-      )
+      if (homeCopy) {
+        // Said either way: a home set by someone else meanwhile is news to the
+        // manager who meant to set it.
+        const placedIn = result.actualLocationCode ?? binCode
+        addToast(
+          result.homeSet ? homeCopy.placedAndSet(placedIn) : homeCopy.placedNotSet(placedIn),
+          result.homeSet ? 'success' : 'info',
+        )
+      } else {
+        addToast(
+          result.remainderQty > 0
+            ? `Placed in ${result.actualLocationCode} — ${trimNumber(result.remainderQty)} still to carry`
+            : result.placedElsewhere
+              ? `Placed in ${result.actualLocationCode} instead of ${binCode} — recorded`
+              : `Placed in ${result.actualLocationCode}`,
+          result.placedElsewhere ? 'info' : 'success',
+        )
+      }
       reset()
       onDone()
     } catch (e) {
@@ -291,6 +462,8 @@ export const PutawayStopCard: React.FC<PutawayStopCardProps> = ({
     try {
       await unassign.mutateAsync(row.id)
       addToast('Back on the putaway queue', 'success')
+      // Back to `suggested`: an overflow line asks for its yes again.
+      setOverflowConfirmed(false)
       reset()
     } catch (e) {
       addToast(e instanceof Error ? e.message : 'Could not unassign', 'error')
@@ -300,34 +473,18 @@ export const PutawayStopCard: React.FC<PutawayStopCardProps> = ({
   // ── Collapsed ──────────────────────────────────────────────────────────────
   if (!active || step === 'idle') {
     return (
-      <button
-        onClick={start}
+      <StopCollapsedRow
+        sequence={sequence}
+        binCode={binCode}
+        name={name}
+        qtyPrimary={qtyLabel.primary}
+        huCode={row.huCode}
+        legDistanceM={legDistanceM}
+        reachable={reachable}
         disabled={disabled}
-        className="touch-target-y flex items-center gap-3 w-full px-4 py-3 text-left hover:bg-stone-50/70 btn-press disabled:opacity-50 disabled:cursor-not-allowed"
-      >
-        <span className="w-8 h-8 shrink-0 rounded-full bg-stone-100 text-stone-600 text-xs font-mono font-semibold flex items-center justify-center tabular-nums">
-          {sequence ?? '·'}
-        </span>
-        <span className="min-w-0 flex-1">
-          {/* The DESTINATION leads, because the only question a collapsed row has
-              to answer is "where am I taking this". The old row led with the
-              product name and rendered the code at 10px on a 60%-opacity emerald
-              — roughly 1.9:1 — which is the one string on the row that gets
-              matched against a printed sticker. */}
-          <span className="block font-mono text-sm font-semibold text-emerald-700 truncate">{binCode}</span>
-          <span className="block text-xs text-stone-600 truncate">{name}</span>
-        </span>
-        <span className="shrink-0 text-right max-w-[38%] sm:max-w-none">
-          <span className="block text-xs font-medium text-stone-700 tabular-nums">{qtyLabel.primary}</span>
-          {row.huCode && <span className="block font-mono text-xs text-stone-600 truncate">{row.huCode}</span>}
-          <span className="block text-xs text-stone-600 tabular-nums">
-            {reachable
-              ? legDistanceM != null ? `${Math.round(legDistanceM)}m` : ''
-              : 'off the map'}
-          </span>
-        </span>
-        <ArrowRight className="w-4 h-4 text-stone-400 shrink-0" aria-hidden="true" />
-      </button>
+        awaitingConfirm={awaitingConfirm}
+        onOpen={start}
+      />
     )
   }
 
@@ -340,82 +497,25 @@ export const PutawayStopCard: React.FC<PutawayStopCardProps> = ({
     ...(identity && identity.expect !== 'none'
       ? [{ key: 'identify' as Step, label: identifyChipLabel(identity), value: plateCode || productCode }]
       : []),
-    { key: 'bin', label: 'Bin', value: scannedBin },
+    { key: 'bin', label: 'Location', value: scannedBin },
     { key: 'qty', label: 'Count', value: step === 'qty' ? qty : '' },
   ]
   const STAGE_ORDER: ReadonlyArray<Step> = ['identify', 'bin', 'qty']
-  const currentStage = STAGE_ORDER.indexOf(step)
 
   return (
     <div
+      ref={rootRef}
       className={`bg-nexgen-blue/5 border-y border-nexgen-blue/20 ${flash === 'ok' ? 'scan-accept' : ''}`}
     >
-      {/* Progress rail. Replaces the old inline chip row: at 360px a row of
-          pill-shaped chips wrapped onto two lines as soon as an accepted code was
-          echoed into it, and the echo was the useful part. */}
-      <ol
-        aria-label="Putaway progress"
-        className="flex items-stretch divide-x divide-nexgen-blue/15 border-b border-nexgen-blue/20 bg-white/70"
-      >
-        {stages.map((stage) => {
-          const done = STAGE_ORDER.indexOf(stage.key) < currentStage
-          const isNow = stage.key === step
-          return (
-            <li
-              key={stage.key}
-              aria-current={isNow ? 'step' : undefined}
-              /* `nexgen-blue-dark`, not `nexgen-blue`: white on the brand blue is
-                 3.70:1 and only survives as a DISCLOSED exception, while the dark
-                 shade measures 4.93:1 and simply passes. Same reasoning as the
-                 focus ring. */
-              className={`min-w-0 flex-1 px-2 py-2 text-center ${
-                isNow ? 'bg-nexgen-blue-dark text-white' : done ? 'text-emerald-700' : 'text-stone-600'
-              }`}
-            >
-              <span className="flex items-center justify-center gap-1 text-xs font-semibold">
-                {done && <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
-                <span className="truncate">{stage.label}</span>
-              </span>
-              {done && stage.value && (
-                <span className="mt-0.5 block truncate font-mono text-xs text-emerald-700">{stage.value}</span>
-              )}
-            </li>
-          )
-        })}
-      </ol>
+      <StopProgressRail stages={stages} order={STAGE_ORDER} step={step} />
 
-      {/* The destination, and nothing competing with it. The code is set in mono
-          at the size it is printed on the bin label, because that is the
-          comparison the operator is actually making. `break-all` rather than
-          `truncate`: a code the operator cannot finish reading is worse than a
-          code on two lines. */}
-      <div className="px-4 pt-4 pb-3 text-center">
-        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-stone-600">Take it to</p>
-        <p className="mt-1.5 font-mono text-3xl sm:text-4xl font-bold leading-none tracking-tight text-stone-900 break-all">
-          {binCode}
-        </p>
-        {hasBinName && <p className="mt-2 text-base font-semibold text-emerald-700">{binName}</p>}
-      </div>
-
-      {/* Facts, separated by rules rather than boxed into cards — the card is
-          already the box. */}
-      <dl
-        className={`grid ${row.huCode ? 'grid-cols-2' : 'grid-cols-1'} divide-x divide-nexgen-blue/15 border-y border-nexgen-blue/20 bg-white/50 text-center`}
-      >
-        <div className="min-w-0 px-3 py-2.5">
-          <dt className="text-xs text-stone-600">Quantity</dt>
-          <dd className="mt-0.5 font-mono text-xl font-semibold tabular-nums text-stone-900">
-            {qtyLabel.primary}
-          </dd>
-          {qtyLabel.secondary && <dd className="text-xs text-stone-600">{qtyLabel.secondary}</dd>}
-        </div>
-        {row.huCode && (
-          <div className="min-w-0 px-3 py-2.5">
-            <dt className="text-xs text-stone-600">Plate</dt>
-            <dd className="mt-0.5 truncate font-mono text-xl font-semibold text-stone-900">{row.huCode}</dd>
-          </div>
-        )}
-      </dl>
+      <StopDestination
+        heading={awaitingConfirm ? confirmCopy.heading : undefined}
+        binCode={binCode}
+        binName={hasBinName ? binName : undefined}
+        qty={qtyLabel}
+        huCode={row.huCode}
+      />
 
       <div className="p-4 space-y-3">
         <div className="flex items-start gap-3">
@@ -434,9 +534,9 @@ export const PutawayStopCard: React.FC<PutawayStopCardProps> = ({
           this the card sends someone to a bay that is no longer on the map and
           says nothing. `complete-putaway` refuses an inactive bin outright, so
           the walk would otherwise fail only after the walk. */}
-      {bin.isActive === false && (
+      {shownBin.isActive === false && (
         <Callout tone="warning" dense icon={<AlertTriangle className="w-4 h-4" aria-hidden="true" />}>
-          This bin has been retired from the layout. Send the line back to the
+          This location has been retired from the layout. Send the line back to the
           Assign queue and re-run it so the engine picks a live bay.
         </Callout>
       )}
@@ -561,18 +661,55 @@ export const PutawayStopCard: React.FC<PutawayStopCardProps> = ({
       {step === 'bin' && (
         <div className="step-advance">
           <ScanField
-            label={`Scan the bin — expecting ${binCode}`}
+            label={homeCopy?.scanLabel ?? (awaitingConfirm ? confirmCopy.scanLabel : `Scan the location — expecting ${binCode}`)}
             value={scannedBin}
             onChange={setScannedBin}
             onScan={onBinScan}
             flash={step === 'bin' ? flash : null}
             placeholder={binCode}
-            cameraTitle="Scan the bin label"
+            cameraTitle="Scan the location label"
             autoFocus
-            helper="A different bay is fine — it gets recorded."
+            helper={homeCopy
+              ? undefined
+              : awaitingConfirm
+                ? confirmCopy.helper
+                : isHomeTask
+                  ? "This product's home location. It goes here while the home has room."
+                  : 'A different bay is fine — it gets recorded.'}
             error={error ?? undefined}
           />
         </div>
+      )}
+
+      {/* A product with no home: a manager can name one before the stock is put
+          down. Shown while the thing and the bin are still being proved, not at
+          the count, when the stop is already committed to a bin. */}
+      {/* NX-0050: the carton is not what its label says. */}
+      {(step === 'identify' || step === 'bin') && !wrongProduct && (
+        <button
+          type="button"
+          className="text-xs text-nexgen-blue-dark underline touch-target-y"
+          onClick={() => setWrongProduct(true)}
+        >
+          Not this product?
+        </button>
+      )}
+      {(step === 'identify' || step === 'bin') && wrongProduct && (
+        <WrongProductSheet
+          row={row}
+          onClose={() => setWrongProduct(false)}
+          onRecorded={(realSku, held) => {
+            setWrongProduct(false)
+            if (held) addToast(`Recorded as ${realSku} and held. The desk will check the barcode.`, 'success')
+            else addToast(`Recorded as ${realSku}, but NOT yet held. Tell the desk.`, 'error')
+            reset()
+            onDone()
+          }}
+        />
+      )}
+
+      {(step === 'identify' || step === 'bin') && offersHome && (
+        <GiveHomeOffer onGive={() => setHomeOffer('open')} onDecline={() => setHomeOffer('declined')} />
       )}
 
       {step === 'qty' && (
@@ -665,7 +802,11 @@ export const PutawayStopCard: React.FC<PutawayStopCardProps> = ({
       )}
 
       {/* Both escape hatches on one line. They are the rarest controls on the
-          card and they were costing two stacked 44px rows of the height budget. */}
+          card and they were costing two stacked 44px rows of the height budget.
+          Neither applies while the line still waits for its yes (NX-0033): it is
+          not assigned, so there is nothing to put back, and a pallet is broken
+          down once the bin is settled. */}
+      {!awaitingConfirm && (
       <div className="flex items-center justify-between gap-3 border-t border-nexgen-blue/15 pt-1">
         <button
           onClick={putBack}
@@ -689,7 +830,20 @@ export const PutawayStopCard: React.FC<PutawayStopCardProps> = ({
           </button>
         )}
         </div>
+      )}
       </div>
+
+      {canSetHome && homeOffer === 'open' && (
+        <GiveHomeSheet
+          open
+          warehouseId={warehouseId}
+          productId={row.productId}
+          sku={sku}
+          recommendationId={row.id}
+          onClose={() => setHomeOffer(null)}
+          onChoose={(chosen) => { setHomeTarget(chosen); setHomeOffer(null); setError(null) }}
+        />
+      )}
 
       {breakingDown && (
         <PalletBreakdownSheet
