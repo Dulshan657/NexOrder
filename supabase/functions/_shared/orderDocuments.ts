@@ -43,6 +43,33 @@ export interface OrderDocData {
 
 // ── Data loading ──────────────────────────────────────────────────
 
+/**
+ * The picks made inside one warehouse. A pick is usually recorded at the bin it
+ * came from (and sometimes at the warehouse row itself, when no bin was given),
+ * so each distinct location is resolved to its warehouse with inv_root_warehouse
+ * (00040) — the same rule inv_warehouse_pick_complete uses. A location that
+ * cannot be resolved is left out rather than guessed, and logged. (NX-0051)
+ */
+async function picksInWarehouse(
+  admin: SupabaseClient,
+  picks: any[],
+  warehouseId: number,
+): Promise<any[]> {
+  const binIds = [...new Set(picks.map((p) => Number(p.location_id)))]
+  const roots = await Promise.all(
+    binIds.map(async (id) => {
+      const { data, error } = await admin.rpc('inv_root_warehouse', { p_location_id: id })
+      if (error) throw new EdgeFunctionError('INTERNAL', error.message)
+      return [id, data == null ? null : Number(data)] as const
+    }),
+  )
+  const rootOf = new Map(roots)
+  for (const [id, root] of roots) {
+    if (root == null) console.warn(`[orderDocuments] pick location ${id} has no warehouse; left off the advice`)
+  }
+  return picks.filter((p) => rootOf.get(Number(p.location_id)) === warehouseId)
+}
+
 export async function loadOrderForDoc(
   admin: SupabaseClient,
   orderId: string,
@@ -68,14 +95,17 @@ export async function loadOrderForDoc(
   // Picked quantities per line (for dispatch advice + pick-progress display).
   // When locationId is given (a per-warehouse dispatch advice), restrict to that
   // site's picks so the document shows only that warehouse's shipped portion.
-  let picksQuery = admin
+  const { data: allPicks, error: picksError } = await admin
     .from('pick_progress')
     .select('order_item_id, picked_qty, location_id, batch_id, locations(code), batches(lot_code)')
     .eq('order_id', orderId)
-  if (locationId != null) picksQuery = picksQuery.eq('location_id', locationId)
-  const { data: picks } = await picksQuery
+  // A failed read must not become a document that says nothing was shipped.
+  if (picksError) throw new EdgeFunctionError('INTERNAL', picksError.message)
+  const picks = locationId == null
+    ? ((allPicks ?? []) as any[])
+    : await picksInWarehouse(admin, (allPicks ?? []) as any[], locationId)
   const pickByItem = new Map<number, { picked: number; location: string | null; batch: string | null }>()
-  for (const p of (picks ?? []) as any[]) {
+  for (const p of picks) {
     const prev = pickByItem.get(p.order_item_id) ?? { picked: 0, location: null, batch: null }
     pickByItem.set(p.order_item_id, {
       picked: prev.picked + Number(p.picked_qty),

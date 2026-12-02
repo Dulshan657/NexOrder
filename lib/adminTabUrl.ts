@@ -42,6 +42,7 @@ export type AdminTab =
   | 'Pick Queue'
   | 'Dispatched'
   | 'Documents'
+  | 'Differences'
   | 'Warehouse'
   | 'Scheduled Visits'
   | 'Walk-in Review'
@@ -72,6 +73,7 @@ export const ADMIN_TABS: ReadonlyArray<AdminTab> = [
   'Pick Queue',
   'Dispatched',
   'Documents',
+  'Differences',
   'Warehouse',
   'Scheduled Visits',
   'Walk-in Review',
@@ -121,6 +123,7 @@ export const ADMIN_TAB_LABELS: Record<AdminTab, string> = {
   'Pick Queue': 'Pick Queue',
   Dispatched: 'Dispatched',
   Documents: 'Documents',
+  Differences: 'Differences',
   Warehouse: 'Warehouse',
   'Scheduled Visits': 'Scheduled Visits',
   'Walk-in Review': 'Walk-in Review',
@@ -192,6 +195,7 @@ const TAB_MODULES: Partial<Record<AdminTab, ModuleName>> = {
   'Pick Queue': 'inventory_dispatch',
   Dispatched: 'inventory_dispatch',
   Documents: 'inventory_dispatch',
+  Differences: 'inventory_dispatch',
   Warehouse: 'inventory_dispatch',
 }
 
@@ -260,6 +264,7 @@ const TABS_BY_ROLE: Record<string, ReadonlyArray<AdminTab>> = {
     'Pick Queue',
     'Dispatched',
     'Documents',
+    'Differences',
     'Warehouse',
     'Scheduled Visits',
     'Walk-in Review',

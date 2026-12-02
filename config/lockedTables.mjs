@@ -110,6 +110,7 @@ export const LOCKED_TABLES = [
   { table: 'slotting_rules', fn: 'mutate-slotting-rule', migration: '00115' },
   { table: 'slotting_rule_blocks', fn: 'mutate-slotting-rule', migration: '00115' },
   { table: 'wie_offhome_tasks', fn: 'mutate-offhome-task', migration: '00119' },
+  { table: 'label_mismatches', fn: 'receive-stock / report-wrong-product / resolve-label-mismatch', migration: '00152' },
   // HoReCa QR reorder (00129). All four are created locked: REVOKE ALL from
   // anon/authenticated, then only SELECT is given back where listed. This file
   // models writes only, so the READ boundaries that matter most are NOT checked
@@ -129,7 +130,8 @@ export const LOCKED_TABLES = [
   { table: 'qb_product_map', fn: 'import-qb-invoices', migration: '00139' },
   { table: 'qb_invoice_imports', fn: 'import-qb-invoices', migration: '00139' },
   // Differences found while picking an imported order (00140). Service role only:
-  // created with REVOKE ALL from PUBLIC/anon/authenticated and no policies. Readable
-  // only in the database until the office screen arrives with its own brief.
+  // created with REVOKE ALL from PUBLIC/anon/authenticated and no policies. The office
+  // reads and resolves them, and qb_invoice_imports flags, through list-office-differences /
+  // resolve-office-difference (NX-0053).
   { table: 'pick_differences', fn: 'record-short-pick / record-pick', migration: '00140' },
 ]
