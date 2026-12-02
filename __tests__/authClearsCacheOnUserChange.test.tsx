@@ -1,6 +1,6 @@
 import React from 'react'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, waitFor } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, waitFor, cleanup } from '@testing-library/react'
 import { queryClient } from '@/lib/queryClient'
 import { readPendingPasswordSet, writePendingPasswordSet } from '@/lib/auth/pendingPasswordSet'
 
@@ -40,6 +40,11 @@ async function signedInAs(id: string) {
   queryClient.setQueryData(ORDERS_KEY, [{ id: 'o1', submittedBy: id }])
   expect(queryClient.getQueryData(ORDERS_KEY)).toBeTruthy()
 }
+
+// Testing Library's auto-cleanup is off here (no vitest globals). Without this,
+// every test's provider stayed mounted and its deferred profile load fired in
+// the next test, or after the environment was gone (NX-0055).
+afterEach(() => cleanup())
 
 beforeEach(() => {
   onAuthStateChangeCallback = null
@@ -117,5 +122,17 @@ describe('AuthProvider', () => {
     onAuthStateChangeCallback!('TOKEN_REFRESHED', session('rep-charlie'))
     onAuthStateChangeCallback!('SIGNED_IN', session('rep-charlie'))
     expect(queryClient.getQueryData(ORDERS_KEY)).toBeTruthy()
+  })
+
+  // NX-0055: the profile load is deferred to a fresh task (the no-await rule in
+  // useAuth). A timer left behind by an unmounted provider fired after jsdom's
+  // teardown and failed CI with "window is not defined".
+  it('never loads a profile after it has unmounted', async () => {
+    const { unmount } = render(React.createElement(AuthProvider, null, 'child'))
+    await waitFor(() => expect(onAuthStateChangeCallback).not.toBeNull())
+    onAuthStateChangeCallback!('SIGNED_IN', session('rep-charlie'))
+    unmount()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(profileQuery).not.toHaveBeenCalled()
   })
 })

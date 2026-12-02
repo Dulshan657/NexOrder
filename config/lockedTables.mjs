@@ -134,4 +134,7 @@ export const LOCKED_TABLES = [
   // reads and resolves them, and qb_invoice_imports flags, through list-office-differences /
   // resolve-office-difference (NX-0053).
   { table: 'pick_differences', fn: 'record-short-pick / record-pick', migration: '00140' },
+  // New Order drafts (00150). Admin/Manager SELECT only; written by
+  // mutate-order-draft and deleted by place-order once the order commits.
+  { table: 'order_drafts', fn: 'mutate-order-draft / place-order', migration: '00150' },
 ]
