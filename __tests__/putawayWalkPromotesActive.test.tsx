@@ -34,13 +34,17 @@ const { tasksMock, routeMock, locationsMock } = vi.hoisted(() => ({
 }))
 
 vi.mock('@/hooks/queries/usePutawayWalk', () => ({
-  useAssignedPutaways: () => tasksMock(),
+  useWalkPutaways: () => tasksMock(),
   usePutawayRoute: () => routeMock(),
   useCompletePutaway: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useUnassignPutaway: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useConfirmOverflow: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }))
 vi.mock('@/hooks/queries/useWarehouseLocations', () => ({
   useWarehouseLocations: () => locationsMock(),
+}))
+vi.mock('@/hooks/queries/useZoneProfiles', () => ({
+  useZoneProfiles: () => ({ data: [], isLoading: false, isError: false }),
 }))
 vi.mock('@/hooks/queries/usePalletBreakdown', () => ({
   usePrintPlateLabels: () => ({ mutateAsync: vi.fn(), isPending: false }),
@@ -81,6 +85,7 @@ function stop(n: number): PendingPutawayRow {
     huCode: `HU-00050${n}`,
     huLabelPrinted: true,
     huStatus: 'stored',
+    status: 'assigned',
     assignedLocationId: 3000 + n,
     assignedAt: '2026-08-27T01:01:45Z',
   }
@@ -156,9 +161,9 @@ describe('putaway walk — the open stop is hoisted, not remounted', () => {
     // Two live scan inputs on one screen is a coin toss over which hears the
     // gun, because an Android IME types into the focused editable and nowhere
     // else. With nothing open, the finder is the one scan target.
-    expect(screen.getByLabelText(/plate, carton or bin/i)).toBeTruthy()
+    expect(screen.getByLabelText(/plate, carton or location/i)).toBeTruthy()
 
     fireEvent.click(rowButtons()[2])
-    expect(screen.queryByLabelText(/plate, carton or bin/i)).toBeNull()
+    expect(screen.queryByLabelText(/plate, carton or location/i)).toBeNull()
   })
 })

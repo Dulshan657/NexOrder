@@ -117,7 +117,7 @@ serve(async (req: Request) => {
       throw new EdgeFunctionError(
         'CONFLICT',
         (rec as any).status === 'suggested'
-          ? 'That line has not been assigned to a bin yet'
+          ? 'That line has not been assigned to a location yet'
           : `This task was already ${(rec as any).status} — someone else may have moved it`,
       )
     }
@@ -219,19 +219,40 @@ serve(async (req: Request) => {
     const locationIds = [...new Set(planned.map((p) => p.locationId as number))]
     const { data: binRows, error: binErr } = await admin.from('locations')
       .select('id, code, is_active, level_role').in('id', locationIds)
-    if (binErr) throw new EdgeFunctionError('INTERNAL', `bin lookup failed: ${binErr.message}`)
+    if (binErr) throw new EdgeFunctionError('INTERNAL', `location lookup failed: ${binErr.message}`)
     const binById = new Map(((binRows ?? []) as any[]).map((b) => [b.id, b]))
 
     for (const id of locationIds) {
       const bin = binById.get(id)
-      if (!bin) throw new EdgeFunctionError('NOT_FOUND', `Bin ${id} not found`)
+      if (!bin) throw new EdgeFunctionError('NOT_FOUND', `Location ${id} not found`)
       if (!bin.is_active) {
-        throw new EdgeFunctionError('CONFLICT', `${bin.code} is no longer active — choose another bin`)
+        throw new EdgeFunctionError('CONFLICT', `${bin.code} is no longer active — choose another location`)
       }
       const { data: root, error: rootErr } = await admin.rpc('inv_root_warehouse', { p_location_id: id })
       if (rootErr) throw new EdgeFunctionError('INTERNAL', `warehouse resolution failed: ${rootErr.message}`)
       if (root !== warehouseId) {
         throw new EdgeFunctionError('INVALID_INPUT', `${bin.code} is not inside this warehouse`)
+      }
+    }
+
+    // ── One product per location (NX-0049, mig 00151) ────────────────────────
+    // The portions are written assigned to these locations, and an open
+    // assigned line claims its location for its product. So a location already
+    // holding another product is refused here, in the words the walk would
+    // read at completion, rather than left to claim it and be refused later.
+    // Only the location rule: the home rule's own handling of pallet portions
+    // (00142 unit_load) is unchanged.
+    for (const id of locationIds) {
+      const { data: refusal, error: mixErr } = await admin.rpc('wie_location_mix_block', {
+        p_rec_id: recommendation_id,
+        p_to_location_id: id,
+      })
+      if (mixErr) {
+        console.error(`[break-down-putaway] wie_location_mix_block ${recommendation_id} -> ${id}: ${mixErr.message}`)
+        throw new EdgeFunctionError('INTERNAL', 'Could not check that location, try again.')
+      }
+      if (typeof refusal === 'string' && refusal.length > 0) {
+        throw new EdgeFunctionError('CONFLICT', refusal)
       }
     }
 
@@ -260,7 +281,7 @@ serve(async (req: Request) => {
         'CONFLICT',
         `${roleMismatches.map((m) => `${m.binCode} is a ${m.levelRole} level`).join(', ')}; ` +
           `${sku} is only allowed on ${allowedRolesForSku!.join('/')} levels. ` +
-          'Choose different bins, or confirm "Place anyway".',
+          'Choose different locations, or confirm "Place anyway".',
         // A stable marker, not prose: the sheet keys its override affordance off
         // this rather than sniffing the message, so rewording the sentence can
         // never silently remove the operator's only way past a wedged level.

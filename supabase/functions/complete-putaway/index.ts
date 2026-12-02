@@ -22,11 +22,36 @@
 // Since NX-0006 (mig 00135) a SUGGESTED task completes directly — the home bin
 // is the plan, so nobody has to assign it first — and the request may also:
 //   * name several loose tasks of one product (`task_ids`), pooled oldest first;
-//   * give an `override_reason`, REQUIRED when a suggested task goes elsewhere;
+//   * give an `override_reason`, REQUIRED when a suggested task goes elsewhere
+//     (but only once the home rule below has passed);
 //   * flag a short count (`short`), leaving the remainder for a manager;
 //   * ask to make the bin the product's home (`make_home`), only if it has none.
 // The rules live in _shared/putawayCompletion.ts; ASSIGNED tasks behave exactly
 // as before, so the pre-NX-0006 Walk view keeps working.
+//
+// Since NX-0032 (mig 00142) the home bin is a rule, not a hint: a bin that is
+// not the product's home is refused with CONFLICT while the home has room, and
+// that is asked BEFORE the reason above, so the floor is not first sent to say
+// why it went elsewhere only to be refused for going there. No role, reason or
+// flag lifts it; wie_complete_putaway_many_tx asks again under its row lock.
+//
+// Since NX-0033 `make_home` is for a Manager or Admin only, and only for a bin a
+// home can be:
+//   * the role is checked FIRST, before any task is read, so a Warehouse user
+//     learns nothing about the task or the product and a forged request is
+//     stopped at the door (MAKE_HOME_FORBIDDEN, FORBIDDEN);
+//   * the bin must pass the same test the Walk's chooser applies
+//     (home-bin-choices, loadHomeChoiceRefusal): usable by putaway, with room,
+//     and not another product's home. The lines being completed do not count
+//     against the bin's room: their own promise to it is given back (mig 00144).
+//     A bin that fails is CONFLICT, so a hand-made request cannot pick a bin the
+//     chooser would not have offered;
+//   * a held (quarantined) line cannot make a home at all (I1): its stock may
+//     only go to a hold bin, and a hold bin is never a home. A line is held when
+//     the bin it is headed for (assigned, else suggested) is in a hold zone
+//     (_shared/holdBins.ts). CONFLICT MAKE_HOME_HELD, whatever bin was scanned.
+// The home itself is still set inside wie_complete_putaway_many_tx, in the same
+// transaction as the move, so a failed move leaves no home behind.
 
 // deno-lint-ignore-file no-explicit-any
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts'
@@ -40,11 +65,18 @@ import { checkRateLimit } from '../_shared/rateLimit.ts'
 import { checkPutawayScan } from '../_shared/putawayScanCheck.ts'
 import { normalizeScan } from '../_shared/scanNormalize.ts'
 import { requireModule } from '../_shared/modules.ts'
+import { refuseIfHomeBlocked } from '../_shared/putawayHomeBlock.ts'
+import { loadHomeChoiceRefusal } from '../_shared/homeBinHealthLoad.ts'
+import { loadIgnoreCapacity } from '../_shared/putawaySettings.ts'
 import {
+  MAKE_HOME_FORBIDDEN,
   OVERRIDE_REASONS,
   allocateAcrossTasks,
+  canSetHome,
   decidePutawayCompletion,
+  heldLineHomeRefusal,
 } from '../_shared/putawayCompletion.ts'
+import { anyLineHeld } from '../_shared/holdBins.ts'
 
 const ALLOWED: ReadonlyArray<UserRole> = ['Admin', 'Manager', 'Warehouse']
 const MAX_POOLED_TASKS = 50
@@ -71,7 +103,7 @@ const inputSchema = z.object({
     })
     .optional(),
 }).refine((d) => d.actual_location_id !== undefined || Boolean(d.scan?.locationCode), {
-  message: 'either actual_location_id or a scanned bin code is required',
+  message: 'either actual_location_id or a scanned location code is required',
 }).refine((d) => (d.recommendation_id !== undefined) !== (d.task_ids !== undefined), {
   message: 'give either recommendation_id or task_ids',
 })
@@ -115,6 +147,12 @@ serve(async (req: Request) => {
     } = parsed.data
     const ids = task_ids ?? [recommendation_id!]
 
+    // NX-0033 (G5): only a Manager or Admin gives a product a home. Asked before
+    // any task is read, so the answer cannot depend on what the task is.
+    if (make_home && !canSetHome(auth.role)) {
+      throw new EdgeFunctionError('FORBIDDEN', MAKE_HOME_FORBIDDEN)
+    }
+
     const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
       auth: { persistSession: false },
     })
@@ -145,6 +183,21 @@ serve(async (req: Request) => {
       throw new EdgeFunctionError('FORBIDDEN', 'You can only put away stock at your own warehouse')
     }
 
+    // ── A held line never makes a home (NX-0033 I1) ──────────────────────────
+    // Before the scan is resolved, so the answer does not depend on which bin
+    // was scanned: held stock goes to a hold bin, and no hold bin is a home.
+    if (make_home) {
+      let anyHeld: boolean
+      try {
+        anyHeld = await anyLineHeld(admin, ordered)
+      } catch (e) {
+        console.error('[complete-putaway] hold check failed', e)
+        throw new EdgeFunctionError('INTERNAL', 'Could not check that location, try again.')
+      }
+      const held = heldLineHomeRefusal({ makeHome: true, anyHeld })
+      if (held) throw new EdgeFunctionError(held.code, held.message)
+    }
+
     // ── Resolve where it actually went ───────────────────────────────────────
     // locations.code is globally unique (mig 00027), so a scanned code names
     // exactly one bin and no warehouse scoping is needed to resolve it — only
@@ -160,23 +213,23 @@ serve(async (req: Request) => {
       if (actualId != null && actualId !== (byCode as any).id) {
         throw new EdgeFunctionError(
           'INVALID_INPUT',
-          'The scanned bin and the selected bin disagree — rescan the bin label',
+          'The scanned location and the selected location disagree — rescan the location label',
         )
       }
       actualId = (byCode as any).id
     }
-    if (actualId == null) throw new EdgeFunctionError('INVALID_INPUT', 'No bin given')
+    if (actualId == null) throw new EdgeFunctionError('INVALID_INPUT', 'No location given')
 
     const { data: binRow, error: binErr } = await admin.from('locations')
       .select('id, is_active, code, level_role').eq('id', actualId).single()
-    if (binErr || !binRow) throw new EdgeFunctionError('NOT_FOUND', `Bin ${actualId} not found`)
+    if (binErr || !binRow) throw new EdgeFunctionError('NOT_FOUND', `Location ${actualId} not found`)
     if (!(binRow as any).is_active) {
-      throw new EdgeFunctionError('CONFLICT', 'That bin is no longer active — choose another')
+      throw new EdgeFunctionError('CONFLICT', 'That location is no longer active — choose another')
     }
     const { data: root, error: rootErr } = await admin.rpc('inv_root_warehouse', { p_location_id: actualId })
     if (rootErr) throw new EdgeFunctionError('INTERNAL', `warehouse resolution failed: ${rootErr.message}`)
     if (root !== warehouseId) {
-      throw new EdgeFunctionError('INVALID_INPUT', 'That bin is not inside this warehouse')
+      throw new EdgeFunctionError('INVALID_INPUT', 'That location is not inside this warehouse')
     }
 
     // ── Validate the scan evidence ───────────────────────────────────────────
@@ -200,6 +253,13 @@ serve(async (req: Request) => {
 
     const remaining = ordered.reduce((sum, r) => sum + Number(r.quantity), 0)
     const placedQty = quantity ?? remaining
+
+    // ── The home bin comes first (NX-0032, mig 00142) ────────────────────────
+    // Asked before decidePutawayCompletion so the floor reads the home message
+    // and is not first sent to say why it went to a different bin. Nothing lifts
+    // it. The oldest task stands for the pool: they are one product in one
+    // warehouse, and wie_complete_putaway_many_tx re-checks every line anyway.
+    await refuseIfHomeBlocked(admin, ordered[0].id, actualId)
 
     // ── Pool and decide (NX-0006) ────────────────────────────────────────────
     const pooled = allocateAcrossTasks(
@@ -246,6 +306,30 @@ serve(async (req: Request) => {
       homeDecisionMade = true
       setHome = setHome || decision.setHome
       anyElsewhere = anyElsewhere || decision.status === 'overridden'
+    }
+
+    // ── A home must be a bin a home can be (NX-0033, C6) ─────────────────────
+    // The chooser only lists such bins, but a request is not obliged to come from
+    // the chooser, and the bin may have filled or been taken as another product's
+    // home since it was listed. Before the scan checks, so a bin that cannot be
+    // a home is refused whatever else is wrong with the request.
+    if (setHome) {
+      let homeRefusal: string | null
+      try {
+        // The lines being completed give back their own promise to the bin, so a
+        // bin with room for exactly this stock is not read as full because of it.
+        homeRefusal = await loadHomeChoiceRefusal(
+          admin, warehouseId, productId, actualId, ordered.map((r) => Number(r.id)),
+          { ignoreCapacity: await loadIgnoreCapacity(admin) },
+        )
+      } catch (e) {
+        // The detail goes to the server log; the operator gets a message they can act on.
+        console.error('[complete-putaway] home location fitness read failed', e)
+        throw new EdgeFunctionError('INTERNAL', 'Could not check that location, try again.')
+      }
+      if (homeRefusal !== null) {
+        throw new EdgeFunctionError('CONFLICT', `${(binRow as any).code} can't be a home location: ${homeRefusal}`)
+      }
     }
 
     const verdict = checkPutawayScan(

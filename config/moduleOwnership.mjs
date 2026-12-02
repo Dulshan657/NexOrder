@@ -50,6 +50,10 @@ export const FUNCTION_MODULES = {
   'place-order': 'sales_orders',
   'update-order-status': 'sales_orders',
   'cancel-order': 'sales_orders',
+  // QuickBooks invoices become orders here, as they do through place-order.
+  'import-qb-invoices': 'sales_orders',
+  // New Order drafts (NX-0048): saved while an order is keyed, spent by place-order.
+  'mutate-order-draft': 'sales_orders',
 
   // ── shop ──────────────────────────────────────────────────────────────────
   // Self-service ordering: the catalogue browse, the cart, the pantry, and the
@@ -121,7 +125,12 @@ export const FUNCTION_MODULES = {
   'assign-replenishment': 'inventory_dispatch',
   'break-down-putaway': 'inventory_dispatch',
   'commit-reslot-plan': 'inventory_dispatch',
+  'check-putaway-location': 'inventory_dispatch',
   'complete-putaway': 'inventory_dispatch',
+  'report-wrong-product': 'inventory_dispatch',
+  'resolve-label-mismatch': 'inventory_dispatch',
+  'list-office-differences': 'inventory_dispatch',
+  'resolve-office-difference': 'inventory_dispatch',
   'complete-replenishment': 'inventory_dispatch',
   'confirm-label-print': 'inventory_dispatch',
   'count-bin': 'inventory_dispatch',
@@ -133,6 +142,8 @@ export const FUNCTION_MODULES = {
   'generate-dispatch-advice': 'inventory_dispatch',
   'generate-labels': 'inventory_dispatch',
   'generate-pick-slip': 'inventory_dispatch',
+  'home-bin-choices': 'inventory_dispatch',
+  'home-bin-health': 'inventory_dispatch',
   'mutate-layout': 'inventory_dispatch',
   'mutate-level-role': 'inventory_dispatch',
   'mutate-slotting-rule': 'inventory_dispatch',
@@ -151,10 +162,12 @@ export const FUNCTION_MODULES = {
   'publish-layout': 'inventory_dispatch',
   'receive-stock': 'inventory_dispatch',
   'recommend-pick-route': 'inventory_dispatch',
+  'explain-product-location': 'inventory_dispatch',
   'recommend-putaway': 'inventory_dispatch',
   'recommend-putaway-route': 'inventory_dispatch',
   'recommend-replen-route': 'inventory_dispatch',
   'record-pick': 'inventory_dispatch',
+  'record-short-pick': 'inventory_dispatch',
   'release-quarantine': 'inventory_dispatch',
   'transfer-stock': 'inventory_dispatch',
   'unassign-replenishment': 'inventory_dispatch',
@@ -167,6 +180,17 @@ export const FUNCTION_MODULES = {
   // `sales_orders`, so a tenant with this on always has orders to talk about.
   'voice-session': 'voice_assistant',
 }
+
+/**
+ * Modules that own NO Edge Function, on purpose — a gate that is the shipped
+ * bundle alone. Every other module must own at least one function
+ * (__tests__/moduleOwnership.test.ts), so this list is the only way to be
+ * exempt and it has to say why.
+ *
+ * - `warehouse_3d` (NX-0035): a 3D VIEW of data the live map already reads.
+ *   No server surface of its own; the lazy chunk not shipping IS the gate.
+ */
+export const CLIENT_ONLY_MODULES = ['warehouse_3d']
 
 /**
  * Function names that must NOT be deployed to a target, given its modules.

@@ -12,8 +12,10 @@
 // except MapControls and the hint pill, both inside MapStage's own stacking
 // context — this component no longer needs one of its own.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import type { InventoryLocation, LayoutObject, LayoutPlacement, PickRouteStop } from '@/types'
+import { toProduct } from '@/lib/adapters'
 import { useLayoutDetail, useLayouts } from '@/hooks/queries/useLayouts'
 import { usePickRoute } from '@/hooks/queries/usePickRoute'
 import { useStorageTypes } from '@/hooks/queries/useStorageTypes'
@@ -61,12 +63,19 @@ import { areaCellsFingerprint } from '@/lib/areaPaint'
 import { signCellsFingerprint } from '@/lib/signPaint'
 import { OverlayControls } from './OverlayControls'
 import { AskEnginePanel } from './AskEnginePanel'
-import { slottingArrows, routePath, putawayMarkers } from './warehouseMarkers'
+import type { ProductHighlight } from './FindProductSection'
+import { slottingArrows, routePath, putawayMarkers, holdingMarkers } from './warehouseMarkers'
 import type { OverlayKind } from './warehouseOverlays'
 import { useLevelRoles } from '@/hooks/queries/useLevelRoles'
 import { useToastActions } from '@/hooks/useToasts'
 import { useWarehouseLabelPrefs } from '@/hooks/queries/useLabelJobs'
 import { resolvePreset } from '@/supabase/functions/_shared/labels/layoutLabelPlan'
+import { ErrorBoundary } from '@/components/ErrorBoundary'
+import { useSettings } from '@/hooks/queries/useSettings'
+import { palletSpecFromSettings } from '@/lib/palletUom'
+import { levelHeightM } from '@/lib/warehouse3d/dimensions'
+import { Warehouse3DView } from './three/lazy3d'
+import { MapViewToggle, type MapView } from './three/MapViewToggle'
 
 /** Module-level for the same identity reason as NOOP below. An inline empty-array
  *  fallback mints a fresh array on every render while the layout is loading, and
@@ -81,6 +90,7 @@ const EMPTY_STRINGS: string[] = []
  *  active pick route, which is every site nearly all of the time. So the scene memo
  *  was being busted on every painted cell regardless of the guards around it. */
 const EMPTY_STOPS: PickRouteStop[] = []
+const EMPTY_PRODUCT_ROWS: any[] = []
 
 /** Module-level so its identity is stable. An inline `() => {}` here re-mints on
  *  every render, which busts MapStage's `guardedSelectBin` useCallback and through
@@ -108,9 +118,11 @@ export interface RackedWorkspaceProps {
    *  Warehouse staff read the map; they do not rename what is on it. A button
    *  that always errors is worse than no button. */
   canRename?: boolean
+  /** Offer the 2D/3D toggle (NX-0035): module on, desktop Admin/Manager, WebGL. */
+  canView3d?: boolean
 }
 
-export function RackedWorkspace({ warehouseId, layoutId, canRename = false }: RackedWorkspaceProps) {
+export function RackedWorkspace({ warehouseId, layoutId, canRename = false, canView3d = false }: RackedWorkspaceProps) {
   const { data: detail, isLoading } = useLayoutDetail(layoutId)
   const model = useWarehouseViewerModel(warehouseId, layoutId)
   const { data: storageTypes = [], isLoading: storageTypesLoading } = useStorageTypes()
@@ -201,6 +213,7 @@ export function RackedWorkspace({ warehouseId, layoutId, canRename = false }: Ra
   const codePattern = useWarehouseCodePattern(warehouseId)
   const savePattern = useSetWarehouseCodePattern(warehouseId)
   const { addToast } = useToastActions()
+  const queryClient = useQueryClient()
 
   /** The stock this site prints SLOT labels on (mig 00106). The confirm dialog
    *  judges bar width against it, so a longer pattern's physical cost is visible
@@ -214,6 +227,12 @@ export function RackedWorkspace({ warehouseId, layoutId, canRename = false }: Ra
 
   const [floor, setFloor] = useState(0)
   const [overlay, setOverlay] = useState<OverlayKind>('none')
+  // The 3D view (NX-0035): view + select only, so it closes every editing mode
+  // (modeGuards' third argument) and can only be entered from plain view.
+  const [mapView, setMapView] = useState<MapView>('2d')
+  const threeD = canView3d && Warehouse3DView != null && mapView === '3d'
+  const { data: settingsRow } = useSettings()
+  const levelH = useMemo(() => levelHeightM(palletSpecFromSettings(settingsRow)), [settingsRow])
   /** What the operator was looking at before the sweep armed the code tint, so
    *  cancelling puts the map back rather than leaving it amber. */
   const overlayBeforeRecodeRef = useRef<OverlayKind>('none')
@@ -221,7 +240,20 @@ export function RackedWorkspace({ warehouseId, layoutId, canRename = false }: Ra
   const [putawayResult, setPutawayResult] = useState<PutawayResponse | null>(null)
   const [routeOrderIds, setRouteOrderIds] = useState<string[]>([])
   const routeQuery = usePickRoute(warehouseId, routeOrderIds)
-  const routeStops = routeQuery.data?.mode === 'engine' ? routeQuery.data.route.stops : EMPTY_STOPS
+  // A product's walk from "Find a product" (NX-0039) is drawn in place of an
+  // order route while one is chosen — same stop shape, same renderers.
+  const [productWalkStops, setProductWalkStops] = useState<PickRouteStop[] | null>(null)
+  // The places holding a product found there, outlined in 2D and lit in 3D.
+  const [productHighlight, setProductHighlight] = useState<ProductHighlight | null>(null)
+  const routeStops = productWalkStops && productWalkStops.length > 0
+    ? productWalkStops
+    : (routeQuery.data?.mode === 'engine' ? routeQuery.data.route.stops : EMPTY_STOPS)
+  // Choosing orders to route takes the product walk off the map, so the orders
+  // chosen are what is drawn.
+  const chooseRouteOrders = useCallback((ids: string[]) => {
+    setRouteOrderIds(ids)
+    setProductWalkStops(null)
+  }, [])
 
   const placements = detail?.placements ?? EMPTY_PLACEMENTS
   const placementByLocation = useMemo(() => {
@@ -244,7 +276,7 @@ export function RackedWorkspace({ warehouseId, layoutId, canRename = false }: Ra
   // Every colour and label the canvas draws, derived once and memoized for
   // IDENTITY as much as for cost — they are all scene-memo dependencies.
   const {
-    binColors, rackColors, binBadges, binInfo, zoneAreas, zoneTypeByProfileId, legendExtras,
+    binColors, binColorsAreCategories, rackColors, binBadges, binInfo, zoneAreas, zoneTypeByProfileId, legendExtras,
   } = useWarehouseMapLayers({
     model,
     placements,
@@ -419,9 +451,12 @@ export function RackedWorkspace({ warehouseId, layoutId, canRename = false }: Ra
     [slotMembers, levelIdsByRack],
   )
 
-  // Fetched only while the panel is open: the brand suggestions are the only
-  // thing on this screen that needs the catalogue, and the map is heavy enough.
+  // The catalogue: brand suggestions for a slotting block, and the 3D find-stock
+  // picker. useProducts() returns RAW rows — map through toProduct before
+  // anything typed `Product` sees them (the 3D view's props are `any` through
+  // the lazy boundary, so tsc cannot catch a raw row here).
   const slotProducts = useProducts()
+  const catalogue = useMemo(() => (slotProducts.data ?? EMPTY_PRODUCT_ROWS).map(toProduct), [slotProducts.data])
   const slotBrandOptions = useMemo(() => {
     if (!slot.state.active) return [] as string[]
     const found = new Set<string>()
@@ -745,7 +780,7 @@ export function RackedWorkspace({ warehouseId, layoutId, canRename = false }: Ra
     recodeActive: recode.state.active,
     slotActive: slot.state.active,
   })
-  const guards = modeGuards(mode, canRename)
+  const guards = modeGuards(mode, canRename, threeD)
 
   const putawayRec = putawayResult?.mode === 'engine' ? putawayResult.recommendations[0] : null
   /**
@@ -757,13 +792,14 @@ export function RackedWorkspace({ warehouseId, layoutId, canRename = false }: Ra
    * per frame — the same class of mistake the NOOP above documents, and the reason a
    * marquee drag was already janky before anything was painted.
    */
-  const renderMarkers = useCallback((cell: number) => (
+  const renderMarkers = useCallback((cell: number, scale: number) => (
     <g>
-      {routeStops.length > 0 && routePath(cell, routeStops, placementByLocation, floor)}
+      {productHighlight && holdingMarkers(cell, scale, productHighlight.locationIds, placementByLocation, floor)}
+      {routeStops.length > 0 && routePath(cell, scale, routeStops, placementByLocation, floor)}
       {putawayRec && putawayMarkers(cell, putawayRec, placementByLocation, floor)}
-      {overlay === 'slotting' && slottingArrows(cell, model.slotting, placementByLocation, floor)}
+      {overlay === 'slotting' && slottingArrows(cell, model.slotting, placementByLocation, floor, scale)}
     </g>
-  ), [routeStops, putawayRec, overlay, model.slotting, placementByLocation, floor])
+  ), [productHighlight, routeStops, putawayRec, overlay, model.slotting, placementByLocation, floor])
 
   /**
    * While annotating, the canvas draws the WORKING SET in place of the stored areas
@@ -811,6 +847,21 @@ export function RackedWorkspace({ warehouseId, layoutId, canRename = false }: Ra
 
   return (
     <div className="flex flex-col gap-4">
+      {/* Locations or stock failed to load. Said above the map rather than in
+          place of it: a failed background refresh still has the last good
+          picture, and hiding that would be worse than the stale data (NX-0046). */}
+      {model.isError && (
+        <div role="alert" data-testid="warehouse-load-error" className="flex flex-wrap items-center gap-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">
+          <span>Could not load this warehouse&rsquo;s locations and stock, so the map may be empty or out of date.</span>
+          <button
+            type="button"
+            onClick={() => { void queryClient.refetchQueries({ type: 'active', predicate: (q) => q.state.status === 'error' }) }}
+            className="rounded-lg border border-rose-300 bg-white px-3 py-1 text-xs font-medium text-rose-800 hover:bg-rose-100 btn-press"
+          >
+            Try again
+          </button>
+        </div>
+      )}
       {/* The tree (not the map) is the keyboard/AT selection path — this
           announces what just got selected, from either surface. A rack level
           (mig 00072) gets a friendlier phrasing than its raw SHELF kind. */}
@@ -844,7 +895,7 @@ export function RackedWorkspace({ warehouseId, layoutId, canRename = false }: Ra
             }}
             className="rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-stone-600 btn-press hover:bg-stone-50"
           >
-            Recode bins
+            Recode locations
           </button>
           {/* Assigning stock is its own errand, not a fourth annotate layer: an
               area puts a NAME on the floor, a block decides where goods go.
@@ -920,8 +971,42 @@ export function RackedWorkspace({ warehouseId, layoutId, canRename = false }: Ra
           stay live and paintable while the operator works through the steps, which
           is the whole reason for stepping rather than modalling. It also means this
           never trips `npm run check:overlays`. */}
+      {canView3d && Warehouse3DView && (
+        <div className="flex justify-end">
+          <MapViewToggle view={mapView} onChange={setMapView} disabled={!guards.canToggle3d} />
+        </div>
+      )}
       <div className={recode.state.active ? 'grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_24rem] xl:grid-cols-[minmax(0,1fr)_26rem]' : ''}>
       <div className="aspect-[4/3] w-full md:aspect-auto md:h-[65svh] md:min-h-[420px]">
+        {threeD ? (
+          <ErrorBoundary label="3D map">
+            <Suspense fallback={<div className="wh-shimmer h-full w-full rounded-lg" />}>
+              <Warehouse3DView
+                layout={detail.layout}
+                placements={detail.placements}
+                objects={detail.objects}
+                floor={floor}
+                locationsById={model.locationsById}
+                binFillPct={model.binFillPct}
+                binColors={binColors}
+                zoneTypeByProfileId={zoneTypeByProfileId}
+                levelHeightM={levelH}
+                selectedLocationId={selectedLocationId}
+                onSelect={selectFromMap}
+                onFallback={() => {
+                  setMapView('2d')
+                  addToast('The 3D view lost the graphics card, so the map is back in 2D. Switch to 3D to try again.', 'error')
+                }}
+                floorCount={detail.layout.floorCount}
+                onFloorChange={setFloor}
+                products={catalogue}
+                binContents={model.binContents}
+                routeStops={routeStops}
+                focusProductId={productHighlight?.productId ?? null}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        ) : (
         <MapStage
           layout={detail.layout}
           placements={detail.placements}
@@ -941,6 +1026,7 @@ export function RackedWorkspace({ warehouseId, layoutId, canRename = false }: Ra
           // into view behind the toolbar mid-selection.
           onSelectBin={guards.canSelectBin ? selectFromMap : NOOP}
           binColors={binColors}
+          binColorsAreCategories={binColorsAreCategories}
           rackColors={rackColors}
           binBadges={binBadges}
           binInfo={binInfo}
@@ -949,6 +1035,8 @@ export function RackedWorkspace({ warehouseId, layoutId, canRename = false }: Ra
           zoneTypeByProfileId={zoneTypeByProfileId}
           renderOverlay={renderMarkers}
           locationsById={model.locationsById}
+          overlay={overlay}
+          legendEntries={legendExtras}
           // The pencil and paint mode must never be live together: both rewrite
           // the same rows, and a rename applied against a working set that has
           // not been saved would be computed from a picture the server has
@@ -1018,6 +1106,7 @@ export function RackedWorkspace({ warehouseId, layoutId, canRename = false }: Ra
             onUndo: () => recode.dispatch({ type: 'undo' }),
           }}
         />
+        )}
       </div>
 
       {slot.state.active && (
@@ -1217,7 +1306,7 @@ export function RackedWorkspace({ warehouseId, layoutId, canRename = false }: Ra
           inert, and the overlay is pinned to `unswept` until the sweep ends. Desktop
           is untouched. */}
       <div className={`glass-card rounded-xl p-3 ${recode.state.active ? 'hidden lg:block' : ''}`}>
-        <OverlayControls overlay={overlay} onChange={setOverlay} extraEntries={legendExtras} />
+        <OverlayControls overlay={overlay} onChange={setOverlay} inlineLegend={threeD} extraEntries={legendExtras} />
       </div>
 
       <div
@@ -1247,7 +1336,7 @@ export function RackedWorkspace({ warehouseId, layoutId, canRename = false }: Ra
 
         <FloatingPanel
           id="wh-bin-detail"
-          title="Bin detail"
+          title="Location detail"
           className="max-h-[70svh]"
           containerRef={binDetailRef}
         >
@@ -1291,7 +1380,10 @@ export function RackedWorkspace({ warehouseId, layoutId, canRename = false }: Ra
           layoutId={layoutId}
           onPutawayResult={setPutawayResult}
           routeOrderIds={routeOrderIds}
-          onRouteOrderIdsChange={setRouteOrderIds}
+          onRouteOrderIdsChange={chooseRouteOrders}
+          onProductWalk={setProductWalkStops}
+          onHighlight={setProductHighlight}
+          canSimulate={canRename}
         />
       </div>
     </div>

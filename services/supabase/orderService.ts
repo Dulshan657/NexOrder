@@ -99,6 +99,8 @@ export interface PlaceOrderInput {
   deliveryDate?: string | null
   deliveryTimeSlot?: 'AM' | 'PM' | null
   verification?: Record<string, unknown> | null
+  /** New Order: the draft this order was keyed from, deleted once it commits. */
+  draftId?: string | null
 }
 
 export interface PlaceOrderResult {
@@ -147,9 +149,8 @@ export async function updateOrderStatus(
     },
   })
   if (error) {
-    const ctx = (error as { context?: { error?: { code?: string; message?: string } } }).context
-    const msg = ctx?.error?.message ?? error.message ?? 'Status update failed'
-    throw new Error(msg)
+    // The server's reason is on the raw Response at `.context`, as in placeOrder.
+    throw new Error(await extractFunctionErrorMessage(error, 'Status update failed'))
   }
   if (!data?.order) throw new Error('Status update returned no order')
   return data.order

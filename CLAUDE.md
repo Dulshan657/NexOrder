@@ -32,6 +32,7 @@ reached 173k on 2026-09-10 and was split. What stays here is the rule that must 
 | starting ANY task that will become a PR — the brief, fail-first, FINAL | [`docs/claude/briefs.md`](docs/claude/briefs.md) — **`/brief` first: committed alone, before code; its tests must fail on the base** |
 | contrast, ARIA, robots / `llms.txt`, the demo roster | [`docs/claude/accessibility.md`](docs/claude/accessibility.md) |
 | what is outstanding and what just shipped | [`docs/claude/roadmap.md`](docs/claude/roadmap.md) |
+| the public `/help` centre, the printed quick guide, help screenshots | [`docs/claude/help-centre.md`](docs/claude/help-centre.md) — **renders before AuthGate, so nothing in `components/help` may import auth or supabase**; `help:shots` writes stock and is demo-only |
 | the venue QR code, kitchen PINs, the `QR Staff` role, QR order approval | [`docs/claude/qr-reorder-plan.md`](docs/claude/qr-reorder-plan.md) — **the 2-hour limit lives in `user_horeca_id()`, not the JWT**; pending QR orders are `qr_order_requests`, never an `orders.status` |
 
 **A stub below that names a doc is not a summary you may act on alone** — it is only the
@@ -155,9 +156,9 @@ environment", the file is stale, not the database.
 - **Tenancy is decided: project-per-tenant, one `main`, module flags.** See
   `MULTI-TENANT-ARCHITECTURE.md` before adding a client or a per-client feature.
   There is never a per-tenant branch.
-- **Module flags are BUILT, and there are EIGHT as of 2026-10-20:**
+- **Module flags are BUILT, and there are NINE as of 2026-11-12:**
   `sales_orders`, `shop`, `po_inbox`, `promotions`, `invoicing`, `field_ops`,
-  `inventory_dispatch`, `voice_assistant`. Two are the sidebar group headings
+  `inventory_dispatch`, `voice_assistant`, `warehouse_3d`. Two are the sidebar group headings
   "Field Ops" and "Inventory & Dispatch"; five subdivide the third heading,
   which is a heading and not a module; `voice_assistant` is neither. **`sales_orders`
   now means the order OBJECT and its status ladder only** — place it, advance it,
@@ -167,13 +168,20 @@ environment", the file is stale, not the database.
   allows the microphone in `Permissions-Policy` (and `api.openai.com` in `connect-src`)
   only where on; see `docs/claude/voice-assistant.md`
 
+  `warehouse_3d` — the 3D view of the warehouse live map (NX-0035); requires
+  `inventory_dispatch`; `dev`-only; **owns no Edge Function** (`CLIENT_ONLY_MODULES`
+  in `config/moduleOwnership.mjs`); three.js lives only in the lazy chunk. See the 3D
+  section of `docs/claude/warehouse-map.md` — and **`npm ls @types/react` must print
+  nothing**: R3F drags it in, and a stub override is what keeps it out.
+
   The gate mechanics, what still leaks, the server half and the per-role
   consequences are in [`docs/claude/environments.md`](docs/claude/environments.md).
   The rules that must hold without opening it:
-  - **The gate is live, not inert. Amadiya's registry entry is
-    `['sales_orders', 'inventory_dispatch']`, and it gets no new features yet
-    (owner, 2026-10-22) — `voice_assistant` is `dev`-only; only `dev` has
-    everything.**
+  - **The gate is live, not inert. Amadiya's registry entry stays
+    `['sales_orders', 'inventory_dispatch']`; by owner decision of 2026-11-05 it
+    is to move to current code at its next `rel-*` release, with that module
+    list. `voice_assistant` stays `dev`-only (voice is outside this warehouse
+    release); only `dev` has everything.**
   - **Every carved-out slug, and `voice_assistant`, REQUIRES `sales_orders`** — `MODULE_REQUIRES` states it
     and `assertModuleSet()` throws at import time, so a bad registry edit fails the
     build. `inventory_dispatch` deliberately does NOT declare the dependency.
@@ -478,6 +486,7 @@ All privileged writes route through `supabase/functions/<name>/index.ts`. Direct
 | PO Inbox tables (see above) | PO Inbox functions (see above) | Admin, Manager | `00018`–`00023` |
 | `rate_limit_counters` | `rate_limit_hit()` RPC (service_role-only) | service_role only | `00026` |
 | `voice_sessions` | `voice-session` (`start` / `end`) | service_role only (the function allows Admin, Manager, Field Sales Rep, Office Sales Rep) | `00133` |
+| `order_drafts` (New Order drafts, shared) | `mutate-order-draft` (`upsert` / `delete`); `place-order` deletes one once its order commits | Admin, Manager (SELECT too) | `00150` |
 | `inventory_balances`, `inventory_movements` | `receive-stock`, `adjust-stock`, `transfer-stock`, `record-pick`, `decide-putaway`, `complete-putaway`, `count-bin` | Admin, Manager, Warehouse | `00027`, `00032`, `00080` (`count-bin` needs no migration) |
 | `handling_units`, `label_print_log` | `generate-labels`, `receive-stock`, `complete-putaway` | Admin, Manager, Warehouse | `00074`, `00075` |
 | `warehouse_label_prefs` | `mutate-warehouse` `set_label_prefs` | Admin, Manager | `00106` |
@@ -508,7 +517,7 @@ All privileged writes route through `supabase/functions/<name>/index.ts`. Direct
 - **Audit trail** for every privileged mutation → `audit_events` (mig `00012`). Admin-only SELECT; service_role-only INSERT.
 - **A lockdown is a DROP POLICY *and* a REVOKE, and this table lied about that for a year.** `00009`/`00010` dropped some order policies and revoked nothing, so `authenticated` kept `00001:1084`'s full CRUD grant and three `00001` write policies survived — an Admin could `DELETE` an order over PostgREST and a Manager could rewrite an invoiced line, with no `audit_events` row and no ledger correction. Security-audit finding **DB-1**, closed by `00112`. `00013:15-21` skipped both tables *in writing*, on the stated grounds `00009` had covered them. **Never trust a row of this table; run `npm run check:grants:<target>`,** which asserts it against `information_schema` from `config/lockedTables.mjs`.
   - **`anon` was never revoked from, and TRUNCATE never from anyone.** This project carries `ALTER DEFAULT PRIVILEGES` for anon/authenticated/service_role (`00101`, documented in `00102`), and every REVOKE since `00009` names `authenticated` and the three DML verbs. **RLS cannot constrain TRUNCATE** — there is no row to filter — so every "locked down" claim here is narrower than it sounds. `orders`/`order_items` are fixed; the other ~35 tables are audit finding **DB-3**, recorded in `config/grantBaseline.mjs`, which `check:grants` prints every run and fails on any addition to. Never add an entry to make it pass.
-- **`cancelled` is TERMINAL and is NOT on the status ladder** (`00111`). `STATUS_ORDER.indexOf('cancelled')` is `-1`, which compares as *before everything*, so every ladder comparison needs an explicit terminal check ahead of the index test — `update-order-status` and `OrderDetailView` both carry one. Cancelling is **one transaction** (`order_cancel_tx`) because **`inv_release_reservation` is not idempotent and is not keyed by order**: it nets (ordered − picked) per line against a counter shared by every open order, so a second call eats somebody else's reservation.
+- **`cancelled` is TERMINAL and is NOT on the status ladder** (`00111`). `STATUS_ORDER.indexOf('cancelled')` is `-1`, which compares as *before everything*, so every ladder comparison needs an explicit terminal check ahead of the index test — `update-order-status` and `OrderDetailView` both carry one. Cancelling is **one transaction** (`order_cancel_tx`) so the claim and the release succeed or fail together; since `00140`, `inv_release_reservation` is keyed by order and idempotent.
 - **`verify_jwt = false` functions must gate themselves in-body** — cron callers via `isAuthorizedCronCall`, server-to-server via `isServiceRoleCall`, OAuth callbacks via state consumption. Never add an entry to `supabase/config.toml` without one; `send-email` was world-callable until 2026-07.
 - **`signatures` and `visit-photos` are PRIVATE buckets carrying no client policy at all.** Reads are audited signed URLs, writes are Edge Functions. **Never add a policy back** — the direct-upload capability and the list-and-delete hole were the same policy (`FOR ALL` covers SELECT, which on `storage.objects` is *list*). `company-assets` / `product-images` / `avatars` stay public by design, with per-verb writes gated to the role owning the column that points at them. **A public bucket is served by the CDN with RLS never consulted**, so flipping `buckets.public` alone is not enough. `npm run check:storage:<target>` asserts all of it from `config/storageBuckets.mjs`.
 - **A signature is captured in the CART, not at delivery** — anything calling it "proof of delivery" is wrong about when it happens.
@@ -522,7 +531,7 @@ All privileged writes route through `supabase/functions/<name>/index.ts`. Direct
 | Role | Views |
 |------|-------|
 | Admin | Dashboard, Products, HoReCas, Users, Suppliers, PO Inbox, Settings, Promotions, Invoicing, Routes, Stock, Stocktake, Warehouse (designer/putaway/picking), Audit Log |
-| Manager | Dashboard, Products, HoReCas |
+| Manager | Everything an Admin has except Users, Settings, Audit Log and System Health (`TABS_BY_ROLE` in `lib/adminTabUrl.ts`) |
 | Field Sales Rep | Rep Dashboard, Shop, Order History, Routes, Visits |
 | Office Sales Rep | Rep Dashboard, Shop, Order History |
 | Customer | Shop, Order History (scoped to own HoReCa) |
@@ -581,8 +590,8 @@ module is off.
     walk/queue surfaces (F42). Not cosmetic: under the RS35's default
     `Input Method` mode `useWedgeScanner` catches nothing, so a scan field
     that has scrolled away means a scan that silently does not happen. Its
-    `bleed` prop must match the host page's padding scale — Receive Stock is
-    `xl:p-8`, the others `lg:p-8`.
+    `bleed` prop must match the host page's padding, and every host now
+    pads through `PageFrame` (`lg:p-8`).
   - **Fonts are self-hosted from `/fonts`** as variable faces (F45). The
     `@import "tailwindcss"` must stay ABOVE the `@font-face` block: CSS
     ignores an `@import` that follows any other rule, and the failure is

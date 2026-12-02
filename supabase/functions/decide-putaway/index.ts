@@ -38,6 +38,37 @@
 //                       `found` puts the task back on the floor's list,
 //                       `write_off` adjusts the missing units off at the dock
 //                       (reason required).
+//
+// NX-0032 (mig 00142) makes the home bin a rule: accept, override, assign_only
+// and redirect to a bin that is not the product's home are refused with
+// CONFLICT while the home has room, whatever role_override says. The question
+// (wie_home_block, via _shared/putawayHomeBlock.ts) is asked as soon as the
+// target bin is known to exist and be usable, and BEFORE the rack-level role
+// gate and the hold-zone check, so a flag that lifts those cannot be mistaken
+// for one that lifts this. Each transaction asks it again under its row lock;
+// this is the same answer given earlier, with the same words.
+//
+// NX-0033 (mig 00143) makes two changes here:
+//
+//   'confirm_overflow' → wie_confirm_overflow_tx. The Walk's confirmation of a
+//                       loose line whose home was full (a suggested overflow
+//                       line). The walker scans the bin the card names and that
+//                       code comes here as chosen_location_code (resolved here;
+//                       an id as chosen_location_id also works). Compare-and-set
+//                       under the same row lock the desk's Assign takes, so the
+//                       desk and the walk cannot both win, and a desk redirect
+//                       made after the walk loaded cannot be confirmed by a
+//                       stale scan. Assigns the whole line; moves nothing. It
+//                       skips the status pre-check below on purpose: the
+//                       transaction owns that check and its words.
+//   accept / override  (one step, not assign_only) also act on a line the system
+//                       assigned and nobody has touched since (status 'assigned',
+//                       assigned_by NULL), because a received line now goes
+//                       straight onto the Walk. The receive card's Accept /
+//                       Choose another and the opening-stock import keep working
+//                       on such lines. assign_only and redirect still need
+//                       'suggested' (_shared/putawayCompletion.ts
+//                       decisionActsOnStatus).
 
 // deno-lint-ignore-file no-explicit-any
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts'
@@ -49,17 +80,24 @@ import { logAuditEvent } from '../_shared/audit.ts'
 import { corsHeadersFor } from '../_shared/cors.ts'
 import { checkRateLimit } from '../_shared/rateLimit.ts'
 import { requireModule } from '../_shared/modules.ts'
-import { decideDeskAction } from '../_shared/putawayCompletion.ts'
+import { decideDeskAction, decisionActsOnStatus } from '../_shared/putawayCompletion.ts'
+import { refuseIfHomeBlocked } from '../_shared/putawayHomeBlock.ts'
+import { binIsHold } from '../_shared/holdBins.ts'
+import { normalizeScan } from '../_shared/scanNormalize.ts'
 
 const ALLOWED: ReadonlyArray<UserRole> = ['Admin', 'Manager', 'Warehouse']
 
 const inputSchema = z.object({
   recommendation_id: z.number().int().positive(),
-  decision: z.enum(['accept', 'override', 'unassign', 'redirect', 'resolve_short']),
+  decision: z.enum(['accept', 'override', 'unassign', 'redirect', 'resolve_short', 'confirm_overflow']),
   // resolve_short only.
   resolution: z.enum(['found', 'write_off']).optional(),
   reason: z.string().max(500).nullish(),
   chosen_location_id: z.number().int().positive().optional(),
+  // confirm_overflow only (M1): the bin code as the walker scanned it, resolved
+  // here, so the compare-and-set judges the physical scan and not the card's
+  // own idea of the bin. With chosen_location_id too, the two must agree.
+  chosen_location_code: z.string().trim().min(1).max(100).optional(),
   // Partial putaway. Omitted = the whole remaining quantity.
   quantity: z.number().positive().optional(),
   // Two-stage putaway (mig 00080). True = decide the bin and move NOTHING; the
@@ -79,6 +117,11 @@ const inputSchema = z.object({
   role_override: z.boolean().optional(),
 }).refine((d) => (d.decision !== 'override' && d.decision !== 'redirect') || d.chosen_location_id !== undefined, {
   message: 'override and redirect require chosen_location_id',
+}).refine((d) => d.decision !== 'confirm_overflow'
+  || d.chosen_location_id !== undefined || d.chosen_location_code !== undefined, {
+  message: 'confirm_overflow requires chosen_location_code or chosen_location_id',
+}).refine((d) => d.decision === 'confirm_overflow' || d.chosen_location_code === undefined, {
+  message: 'chosen_location_code is for confirm_overflow only',
 }).refine((d) => d.decision !== 'resolve_short' || d.resolution !== undefined, {
   message: 'resolve_short requires resolution',
 })
@@ -110,21 +153,6 @@ interface DeskActionArgs {
   reason: string | null
 }
 
-/** Is this location in a HOLD zone (mig 00101)? Nearest ZONE ancestor by
- *  materialized path — the rule wie_putaway_candidates uses — read from the
- *  path's own prefixes, so no reversed LIKE is needed over PostgREST. */
-async function binIsHold(admin: any, locationId: number): Promise<boolean> {
-  const { data: loc } = await admin.from('locations').select('materialized_path').eq('id', locationId).maybeSingle()
-  const segments = String(loc?.materialized_path ?? '').split('/').filter(Boolean)
-  const prefixes = segments.slice(0, -1).map((_, i) => segments.slice(0, i + 1).join('/'))
-  if (prefixes.length === 0) return false
-  const { data: zones } = await admin.from('locations')
-    .select('materialized_path, zone_profiles(is_hold)').eq('kind', 'ZONE').in('materialized_path', prefixes)
-  const nearest = ((zones ?? []) as any[])
-    .sort((a, b) => String(b.materialized_path).length - String(a.materialized_path).length)[0]
-  return nearest?.zone_profiles?.is_hold === true
-}
-
 /** NX-0006 desk actions: change a suggested bin, or resolve a shortage. */
 async function handleDeskAction(
   admin: any,
@@ -151,11 +179,15 @@ async function handleDeskAction(
   if (args.decision === 'redirect') {
     const to = args.chosenLocationId!
     const { data: bin } = await admin.from('locations').select('id, is_active, code').eq('id', to).maybeSingle()
-    if (!bin) throw new EdgeFunctionError('NOT_FOUND', `Bin ${to} not found`)
-    if (!bin.is_active) throw new EdgeFunctionError('CONFLICT', 'That bin is no longer active — choose another')
+    if (!bin) throw new EdgeFunctionError('NOT_FOUND', `Location ${to} not found`)
+    if (!bin.is_active) throw new EdgeFunctionError('CONFLICT', 'That location is no longer active — choose another')
     const { data: root, error: rootErr } = await admin.rpc('inv_root_warehouse', { p_location_id: to })
     if (rootErr) throw new EdgeFunctionError('INTERNAL', `warehouse resolution failed: ${rootErr.message}`)
-    if (root !== rec.warehouse_id) throw new EdgeFunctionError('INVALID_INPUT', 'That bin is not inside this warehouse')
+    if (root !== rec.warehouse_id) throw new EdgeFunctionError('INVALID_INPUT', 'That location is not inside this warehouse')
+
+    // The home rule first (NX-0032): a redirect is the desk choosing where the
+    // floor will be sent, so it is refused the same way the walk would be.
+    await refuseIfHomeBlocked(admin, rec.id, to)
 
     // The same guards the floor would meet, checked before anyone walks there.
     // A held (quarantined) line may only go to a hold bin, and an ordinary line
@@ -166,8 +198,8 @@ async function handleDeskAction(
       ])
       if (fromHold !== toHold) {
         throw new EdgeFunctionError('CONFLICT', fromHold
-          ? 'This line is on hold; it can only go to another hold bin'
-          : `${bin.code} is a hold bin; only quarantined stock goes there`)
+          ? 'This line is on hold; it can only go to another hold location'
+          : `${bin.code} is a hold location; only quarantined stock goes there`)
       }
     }
     const { data: binRole } = await admin.from('locations').select('level_role').eq('id', to).maybeSingle()
@@ -236,8 +268,8 @@ serve(async (req: Request) => {
     const parsed = inputSchema.safeParse(body)
     if (!parsed.success) throw new EdgeFunctionError('INVALID_INPUT', 'Invalid request body', parsed.error.flatten())
     const {
-      recommendation_id, decision, chosen_location_id, quantity, role_override, assign_only,
-      resolution, reason,
+      recommendation_id, decision, chosen_location_id, chosen_location_code, quantity, role_override,
+      assign_only, resolution, reason,
     } = parsed.data
 
     const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
@@ -258,14 +290,70 @@ serve(async (req: Request) => {
     // Unassign is the only decision that acts on an ALREADY-assigned task —
     // it walks the state back for a run someone started and abandoned. No stock
     // has moved at that point, so it is a pure state reversal.
-    const requiredStatus = decision === 'unassign' ? 'assigned' : 'suggested'
-    if ((rec as any).status !== requiredStatus) {
+    // Which states each decision acts on is decisionActsOnStatus's call (a
+    // confirm_overflow is always let through: the transaction answers it).
+    if (!decisionActsOnStatus({
+      decision, assignOnly: assign_only, status: (rec as any).status, assignedBy: (rec as any).assigned_by ?? null,
+    })) {
       throw new EdgeFunctionError('CONFLICT', `Recommendation already ${(rec as any).status}`)
     }
 
     const warehouseId = (rec as any).warehouse_id as number
     if (auth.role === 'Warehouse' && auth.profile.home_warehouse_id !== warehouseId) {
       throw new EdgeFunctionError('FORBIDDEN', 'You can only put away stock at your own warehouse')
+    }
+
+    if (decision === 'confirm_overflow') {
+      // The bin the worker scanned: its code resolved here (the walk sends the
+      // code, M1), or its id. The transaction compares it with the line's
+      // suggested bin under its row lock and refuses a stale one.
+      // locations.code is globally unique (mig 00027), so a code names one bin.
+      let scannedId = chosen_location_id ?? null
+      const scannedCode = normalizeScan(chosen_location_code ?? '')
+      if (scannedCode) {
+        const { data: byCode, error: codeErr } = await admin.from('locations')
+          .select('id').ilike('code', scannedCode).maybeSingle()
+        if (codeErr) {
+          console.error('[decide-putaway] scanned location lookup failed', codeErr)
+          throw new EdgeFunctionError('INTERNAL', 'Could not confirm the location, try again.')
+        }
+        if (!byCode) throw new EdgeFunctionError('NOT_FOUND', `No location has the code ${scannedCode}`)
+        if (scannedId != null && scannedId !== (byCode as any).id) {
+          throw new EdgeFunctionError(
+            'INVALID_INPUT', 'The scanned location and the selected location disagree — rescan the location label')
+        }
+        scannedId = (byCode as any).id as number
+      }
+      if (scannedId == null) throw new EdgeFunctionError('INVALID_INPUT', 'No location given')
+      const { data: confirmed, error: cErr } = await admin.rpc('wie_confirm_overflow_tx', {
+        p_rec_id: recommendation_id,
+        p_location: scannedId,
+        p_actor: auth.userId,
+      })
+      if (cErr) throw rpcError(cErr.message)
+
+      const { data: assigned } = await admin.from('wie_putaway_recommendations')
+        .select('*').eq('id', recommendation_id).single()
+      await logAuditEvent(admin, {
+        actorId: auth.userId, actorRole: auth.role, action: 'update', resource: 'wie_putaway_recommendations',
+        resourceId: String(recommendation_id), before: rec as Record<string, unknown>,
+        after: (assigned ?? {}) as Record<string, unknown>,
+        metadata: {
+          decision,
+          stage: 'confirm_overflow',
+          chosen_location_id: scannedId,
+          chosen_location_code: scannedCode || null,
+          source_recommendation_id: recommendation_id,
+          result: confirmed,
+        },
+      })
+
+      const raw = confirmed as Record<string, any>
+      return new Response(JSON.stringify({
+        ok: true, assigned_id: raw.assigned_id, location_id: raw.location_id,
+      }), {
+        status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
     }
 
     if (decision === 'unassign') {
@@ -290,7 +378,7 @@ serve(async (req: Request) => {
 
     const chosen = decision === 'accept' ? ((rec as any).recommended_location_id as number | null) : chosen_location_id!
     if (chosen == null) {
-      throw new EdgeFunctionError('INVALID_INPUT', 'No recommended bin to accept — choose a bin instead')
+      throw new EdgeFunctionError('INVALID_INPUT', 'No recommended location to accept — choose a location instead')
     }
 
     // Fail fast with a legible message; wie_decide_putaway_tx re-checks this
@@ -306,15 +394,21 @@ serve(async (req: Request) => {
     // The chosen bin must be active and belong to this warehouse.
     const { data: binRow, error: binErr } = await admin.from('locations')
       .select('id, is_active, code, level_role').eq('id', chosen).single()
-    if (binErr || !binRow) throw new EdgeFunctionError('NOT_FOUND', `Bin ${chosen} not found`)
+    if (binErr || !binRow) throw new EdgeFunctionError('NOT_FOUND', `Location ${chosen} not found`)
     if (!(binRow as any).is_active) {
-      throw new EdgeFunctionError('CONFLICT', 'That bin is no longer active — re-run the recommendation')
+      throw new EdgeFunctionError('CONFLICT', 'That location is no longer active — re-run the recommendation')
     }
     const { data: root, error: rootErr } = await admin.rpc('inv_root_warehouse', { p_location_id: chosen })
     if (rootErr) throw new EdgeFunctionError('INTERNAL', `warehouse resolution failed: ${rootErr.message}`)
     if (root !== warehouseId) {
-      throw new EdgeFunctionError('INVALID_INPUT', 'Chosen bin is not inside this warehouse')
+      throw new EdgeFunctionError('INVALID_INPUT', 'Chosen location is not inside this warehouse')
     }
+
+    // The home rule (NX-0032), for accept, override and assign_only alike: `chosen`
+    // is the bin whichever of them is about to use. It sits before the level-role
+    // gate on purpose: role_override crosses THAT gate and must not be read as
+    // crossing this one, which nothing lifts.
+    await refuseIfHomeBlocked(admin, recommendation_id, chosen)
 
     // Rack-level role gate (mig 00072). Checked on BOTH accept and override —
     // a live re-level (mutate-warehouse-location's set_levels, which doesn't
@@ -343,7 +437,7 @@ serve(async (req: Request) => {
           throw new EdgeFunctionError(
             'CONFLICT',
             `${(binRow as any).code} is a ${chosenLevelRole} level; ${productSku ?? `product ${productId}`} is only ` +
-              `allowed on ${allowedRolesForSku!.join('/')} levels. Choose a different bin, or confirm "Place anyway" to override.`,
+              `allowed on ${allowedRolesForSku!.join('/')} levels. Choose a different location, or confirm "Place anyway" to override.`,
           )
         }
         roleOverrideApplied = true

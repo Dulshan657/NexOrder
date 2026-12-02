@@ -12,6 +12,14 @@
 // (multi-bin placement); a residual no bin can hold persists as a null-bin
 // "needs manual placement" task.
 //
+// NX-0033: a task is written already assigned (status 'assigned', the engine's
+// bin as assigned_location_id, assigned_by NULL) when it goes straight onto the
+// Walk: the home has room, the product has no home, or it is a single-product
+// pallet. assigned_by NULL means "the system assigned it" -- no desk person
+// touched it. Only a loose overflow line (the home is full) and a residual no
+// bin can hold are written 'suggested', for a person to confirm or place.
+// The rule is goesStraightToWalk in _shared/wie/homeFirst.ts.
+//
 // Self-guards: returns { mode: 'legacy' } for anything that isn't the root of a
 // racked, published warehouse — so callers can invoke it unconditionally after a
 // stock-in and bins / bulk warehouses simply no-op.
@@ -26,8 +34,11 @@ import { resolveRolesForPutaway, rolesForHuType } from './wie/levelRoles.ts'
 import { loadLevelRoles } from './levelRoleLookup.ts'
 import { loadWarehouseSlotting, loadSlottingProduct, contextFor, priorityLocationsFor } from './slottingLoad.ts'
 import { resolveSlotting } from './wie/slotting.ts'
-import { planHomeFirst, type SuggestionSource } from './wie/homeFirst.ts'
+import { goesStraightToWalk, planHomeFirst, type SuggestionSource } from './wie/homeFirst.ts'
 import { loadHomeBins, loadHomeSlotUsage } from './putawayHome.ts'
+import { loadIgnoreCapacity } from './putawaySettings.ts'
+import { loadWarehouseOccupants } from './locationContents.ts'
+import { locationMixRefusal, type LocationOccupant } from './wie/locationMix.ts'
 import type { LevelRoleRecord } from './wie/levelRoles.ts'
 import type { CandidateBin, LevelRole, RuleDefinition, ScoringWeights, SkuProfile } from './wie/types.ts'
 
@@ -128,6 +139,9 @@ export interface PutawayTaskResult {
   suggestionSource: SuggestionSource
   /** The product has no home bin yet; the operator may make the chosen bin its home. */
   suggestMakeHome: boolean
+  /** The bin the task was written assigned to (NX-0033), so it is on the Walk.
+   *  Null when the line waits for a person: loose overflow, or no bin at all. */
+  assignedLocationId: number | null
 }
 
 export type GeneratePutawayResult =
@@ -218,6 +232,33 @@ export async function generatePutawayTasks(
   // second line of the same SKU sees the max_qty headroom the first one used.
   const homeQtyPlaced = new Map<number, number>()
   const homes = await loadHomeBins(admin, warehouseId)
+  // NX-0049: who is homed where, for the one-product-per-location rule.
+  const homedAt = new Map<number, Set<number>>()
+  for (const [productId, h] of homes) {
+    homedAt.set(h.binId, new Set([...(homedAt.get(h.binId) ?? []), productId]))
+  }
+  // NX-0049: the owner's "space is unlimited for now" switch.
+  const ignoreCapacity = await loadIgnoreCapacity(admin)
+  // Products this call has already sent to a location, so a later line of a
+  // DIFFERENT product does not take the same empty location (NX-0049).
+  const placedHere = new Map<number, LocationOccupant[]>()
+  // What is in every location now, read once and before the first insert.
+  const occupants = await loadWarehouseOccupants(admin, warehouseId)
+  // How full each CAPPED home already is, read now and never again (NX-0032).
+  // Home reads fail closed, and every read that can fail that way has to come
+  // before the first task is inserted: a line-by-line read would leave the
+  // earlier lines' tasks behind when a later one failed, and the Retry that
+  // follows would put them in twice. Reading once per product, up front, also
+  // means the open tasks counted here are other receipts' -- this call's own
+  // placements are added from `homeQtyPlaced`, not read back from the rows it
+  // just wrote.
+  const homeUsage = new Map<number, { onHand: number; pendingQty: number }>()
+  for (const productId of new Set(lines.map((l) => l.product_id))) {
+    const h = homes.get(productId)
+    if (h && h.maxQty !== null) {
+      homeUsage.set(productId, await loadHomeSlotUsage(admin, { warehouseId, productId, binId: h.binId }))
+    }
+  }
   // A plate carrying more than one line is a MIXED pallet: broken down at
   // putaway, each product planned loose to its own home (NX-0006).
   const linesPerPlate = new Map<number, number>()
@@ -308,7 +349,7 @@ export async function generatePutawayTasks(
     })
     if (cErr) throw new Error(`candidate load failed: ${cErr.message}`)
 
-    const candidates: CandidateBin[] = ((candRows ?? []) as any[]).map((r) => {
+    const allCandidates: CandidateBin[] = ((candRows ?? []) as any[]).map((r) => {
       const pending = overlay.get(r.location_id)
       return {
         locationId: r.location_id,
@@ -349,7 +390,22 @@ export async function generatePutawayTasks(
         blockIds: Array.isArray(r.block_ids) ? r.block_ids.map(Number) : [],
         isHold: r.is_hold === true,
       }
-    })
+    }).map((c) => (ignoreCapacity ? { ...c, capacitySlots: null } : c))
+
+    // NX-0049: one product per location. A location the floor would be refused
+    // (wie_home_block -> wie_location_mix_block) is never offered.
+    const homeCode = home ? allCandidates.find((c) => c.locationId === home.binId)?.code ?? null : null
+    const candidates = allCandidates.filter((c) => locationMixRefusal({
+      product: {
+        productId: line.product_id,
+        brand: (product as any).brand ?? null,
+        homeLocationId: home?.binId ?? null,
+        homeCode,
+      },
+      location: { locationId: c.locationId, code: c.code, isHold: c.isHold === true },
+      occupants: [...(occupants.get(c.locationId) ?? []), ...(placedHere.get(c.locationId) ?? [])],
+      homedAtLocation: homedAt.get(c.locationId) ?? new Set<number>(),
+    }) === null)
 
     // Held bins come from the candidates themselves rather than a second query:
     // `p_hold_only` already decided which kind of bin this line may see, and
@@ -368,9 +424,7 @@ export async function generatePutawayTasks(
 
     // ── Home first (NX-0006) ──────────────────────────────────────────────
     const homeCand = home ? candidates.find((c) => c.locationId === home.binId) : undefined
-    const usage = home && homeCand && home.maxQty !== null
-      ? await loadHomeSlotUsage(admin, { warehouseId, productId: line.product_id, binId: home.binId })
-      : { onHand: 0, pendingQty: 0 }
+    const usage = homeUsage.get(line.product_id) ?? { onHand: 0, pendingQty: 0 }
     const homePlan = planHomeFirst({
       quantity: line.quantity,
       sizeFactor: sku.sizeFactor,
@@ -393,10 +447,22 @@ export async function generatePutawayTasks(
         sameRack: r.same_rack === true,
         anchorDistanceM: r.anchor_distance_m != null ? Number(r.anchor_distance_m) : null,
       })),
+      ignoreCapacity,
     })
     // An unusable home must not offer "make this the home bin": there is one.
-    const suggestMakeHome = home === null
-    const remainderSource: SuggestionSource = home ? 'overflow' : 'engine'
+    // A quarantined line may only go to a hold bin (p_hold_only), and a hold bin
+    // is never a home (NX-0033 I1). So its bin is neither a home to make nor an
+    // overflow from a full home: it goes straight to the walk like a homeless
+    // line (G3), and is never a "Home full" line waiting for a yes.
+    const held = line.quarantine === true
+    const suggestMakeHome = home === null && !held
+    // NX-0049: a home the location rule left out (a stray product sits in it) is
+    // not "full": its line goes straight to the Walk like a homeless one, never
+    // as a "Home full" stop -- wie_home_rule step 5b agrees.
+    const homeBlocked = home !== null
+      && allCandidates.some((c) => c.locationId === home.binId)
+      && !candidates.some((c) => c.locationId === home.binId)
+    const remainderSource: SuggestionSource = home && !held && !homeBlocked ? 'overflow' : 'engine'
 
     const tagged: Array<{ alloc: ReturnType<typeof planPutaway>['allocations'][number]; source: SuggestionSource }> = []
     let remainder = home && homeCand ? homePlan.remainder : line.quantity
@@ -431,6 +497,13 @@ export async function generatePutawayTasks(
     for (const { alloc, source } of tagged) {
       // Fold this placement into the overlay so later lines see the bin as fuller.
       if (alloc.locationId !== null) {
+        placedHere.set(alloc.locationId, [...(placedHere.get(alloc.locationId) ?? []), {
+          productId: line.product_id,
+          sku: (product as any).sku,
+          name: (product as any).name,
+          brand: (product as any).brand ?? null,
+          handlingUnitId: line.hu_id ?? null,
+        }])
         const bin = binByLocation.get(alloc.locationId)
         const prev = overlay.get(alloc.locationId) ?? { slots: 0, weight: 0 }
         overlay.set(alloc.locationId, {
@@ -440,6 +513,13 @@ export async function generatePutawayTasks(
           weight: prev.weight + alloc.quantity * (sku.weightKg ?? 0),
         })
       }
+
+      // NX-0033: straight onto the Walk, or wait for a person (see the header).
+      const direct = goesStraightToWalk({
+        source,
+        unitLoad: planHu === 'pallet',
+        locationId: alloc.locationId,
+      })
 
       let recommendationId = 0
       if (!dryRun) {
@@ -454,6 +534,20 @@ export async function generatePutawayTasks(
           off_home: alloc.offHome === true,
           slotting_rule_id: alloc.slotting?.ruleId ?? null,
           suggestion_source: source,
+          // NX-0032 (mig 00142): the planner's unit-load decision, which the
+          // home rule reads. A desk redirect rewrites suggestion_source, never
+          // this, so a pallet the planner sent home stays held to the home.
+          unit_load: planHu === 'pallet',
+          // NX-0033: written assigned (assigned_by NULL = the system did it) or
+          // left for a person to confirm.
+          ...(direct
+            ? {
+              status: 'assigned',
+              assigned_location_id: alloc.locationId,
+              assigned_at: new Date().toISOString(),
+              assigned_by: null,
+            }
+            : { status: 'suggested' }),
         } as any).select('id').single()
         if (rErr) throw new Error(`failed to persist recommendation: ${rErr.message}`)
         recommendationId = (recRow as any).id
@@ -469,6 +563,7 @@ export async function generatePutawayTasks(
         explanation: alloc.explanation,
         suggestionSource: source,
         suggestMakeHome,
+        assignedLocationId: direct ? alloc.locationId : null,
       })
     }
   }

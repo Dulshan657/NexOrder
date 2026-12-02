@@ -18,7 +18,7 @@
 // rename bins and move them between zones, signs do neither. (The component name
 // predates signs; it is the annotation-save confirm.)
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Modal } from '@/components/ui'
 import { useToastActions } from '@/hooks/useToasts'
 import { usePaintAreas, usePaintSigns } from '@/hooks/queries/useWarehouseLocations'
@@ -67,6 +67,10 @@ export function AreaPaintSummaryModal({
   const paintSignsMutation = usePaintSigns(warehouseId)
   const { addToast } = useToastActions()
   const editsSigns = signSpecs !== undefined && signBaseFingerprint !== undefined
+  /** How many signs this dialog has ALREADY written, or null if it has not yet.
+   *  A retry after the area half failed must not send them again: the first
+   *  attempt moved the sign fingerprint, so a resend can only conflict (NX-0046). */
+  const signsSavedRef = useRef<number | null>(null)
 
   /**
    * Whether `paint_areas` will actually be called — the same condition `submit`
@@ -121,13 +125,13 @@ export function AreaPaintSummaryModal({
       // to decide. If the area write then fails, the signs are already safe and
       // the retry is only the risky half. Skipping an unchanged picture also
       // keeps a pure sign edit from spending the area bucket, and vice versa.
-      let signsSaved = 0
-      if (editsSigns && signPreview && !signPreview.unchanged) {
+      if (editsSigns && signPreview && !signPreview.unchanged && signsSavedRef.current == null) {
         const signResult = await paintSignsMutation.mutateAsync({
           layoutId, baseFingerprint: signBaseFingerprint!, signs: signSpecs!,
         })
-        signsSaved = signResult.signs
+        signsSavedRef.current = signResult.signs
       }
+      const signsSaved = signsSavedRef.current ?? 0
 
       let renamed = 0
       let areasTouched = false
@@ -219,7 +223,7 @@ export function AreaPaintSummaryModal({
               </p>
             ))}
             <p className="text-[11px] text-stone-500">
-              Signs are wayfinding text — no bin is renamed, no zone changes, and the layout does
+              Signs are wayfinding text — no location is renamed, no zone changes, and the layout does
               not need republishing.
             </p>
           </div>
@@ -262,8 +266,8 @@ export function AreaPaintSummaryModal({
 
             {!willWriteAreas ? (
               <p className="text-xs text-stone-500">
-                The areas are untouched, so nothing about them will be written — no bin is renamed
-                and no bin changes zone.
+                The areas are untouched, so nothing about them will be written — no location is renamed
+                and no location changes zone.
               </p>
             ) : preview.willRename > 0 ? (
               <label className="flex items-start gap-2 rounded-lg border border-stone-200 bg-stone-50 p-2.5 text-xs text-stone-700">
@@ -275,7 +279,7 @@ export function AreaPaintSummaryModal({
                 />
                 <span>
                   <span className="font-medium text-stone-800">
-                    Also rename the bins inside these areas
+                    Also rename the locations inside these areas
                   </span>
                   <span className="block text-stone-500">
                     {preview.racks} rack{preview.racks === 1 ? '' : 's'}
@@ -286,7 +290,7 @@ export function AreaPaintSummaryModal({
                 </span>
               </label>
             ) : (
-              <p className="text-xs text-stone-500">No bin names need changing.</p>
+              <p className="text-xs text-stone-500">No location names need changing.</p>
             )}
 
             {cascade && preview.examples.length > 0 && (
@@ -363,8 +367,8 @@ export function AreaPaintSummaryModal({
                 {preview.categoryWarnings.map((w) => (
                   <p key={w.areaName}>
                     <span className="font-medium">{w.areaName}</span> allows only some categories, but{' '}
-                    {w.bins} bin{w.bins === 1 ? '' : 's'} in it hold {w.categories.join(', ')}. Putaway
-                    will stop offering {w.bins === 1 ? 'that bin' : 'those bins'} for{' '}
+                    {w.bins} location{w.bins === 1 ? '' : 's'} in it hold {w.categories.join(', ')}. Putaway
+                    will stop offering {w.bins === 1 ? 'that location' : 'those locations'} for{' '}
                     {w.categories.length === 1 ? 'that category' : 'those categories'} — the stock
                     already there is not moved.
                   </p>
