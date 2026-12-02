@@ -300,8 +300,16 @@ export function toHoReCa(
     createdByUserId: row.created_by_user_id != null ? uuidToNumericId(row.created_by_user_id) : undefined,
     reviewedAt: row.reviewed_at ?? undefined,
     reviewedByUserId: row.reviewed_by != null ? uuidToNumericId(row.reviewed_by) : undefined,
+    contactName: row.contact_name ?? undefined,
+    phone: row.phone ?? undefined,
+    abn: row.abn ?? undefined,
+    billingEmail: row.billing_email ?? undefined,
+    buysBrands: row.buys_brands ?? [],
   }
 }
+
+// A blank text field on the form means "clear it", which the column stores as NULL.
+const blankToNull = (value: string): string | null => (value.trim() === '' ? null : value)
 
 export function fromHoReCa(h: Partial<HoReCa>): Record<string, unknown> {
   const row: Record<string, unknown> = {}
@@ -317,6 +325,12 @@ export function fromHoReCa(h: Partial<HoReCa>): Record<string, unknown> {
   if (h.createdByUserId !== undefined) row.created_by_user_id = numericIdToUuid(h.createdByUserId)
   if (h.reviewedAt !== undefined) row.reviewed_at = h.reviewedAt
   if (h.reviewedByUserId !== undefined) row.reviewed_by = numericIdToUuid(h.reviewedByUserId)
+  if (h.contactName !== undefined) row.contact_name = blankToNull(h.contactName)
+  if (h.phone !== undefined) row.phone = blankToNull(h.phone)
+  // Sent as typed ("51 824 753 556"); mutate-horeca drops the spaces before it checks.
+  if (h.abn !== undefined) row.abn = blankToNull(h.abn)
+  if (h.billingEmail !== undefined) row.billing_email = blankToNull(h.billingEmail)
+  if (h.buysBrands !== undefined) row.buys_brands = h.buysBrands
   return row
 }
 
@@ -479,9 +493,7 @@ function orderFromRow(row: OrderRowWithEmbeds, { hoReCaById, userById, productBy
         }
       : undefined,
     verification: (row.verification as unknown as OrderVerification) ?? undefined,
-    appliedPromotions: Array.isArray(row.applied_promotions)
-      ? (row.applied_promotions as unknown as AppliedPromotion[])
-      : undefined,
+    appliedPromotions: toAppliedPromotions(row.applied_promotions),
     inboundMessageId: pendingPo?.inbound_message_id ?? undefined,
     autoApproved: pendingPo ? pendingPo.status === 'auto_approved' : undefined,
     qrRequest: qrEmbed ? { staffName: qrEmbed.staff_name ?? '' } : undefined,
@@ -556,6 +568,26 @@ export function toPurchaseOrder(
     status: row.status as PurchaseOrder['status'],
     submittedBy,
   }
+}
+
+/**
+ * What an order recorded, or undefined when it recorded nothing, which means it is from before
+ * recording began. An empty list means it was recorded and used none. Orders before NX-0028
+ * hold bundles only, under promoId and promoName with no type.
+ */
+export function toAppliedPromotions(value: unknown): AppliedPromotion[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  // One bad entry must not stop the whole order list loading.
+  return value.filter(entry => entry && typeof entry === 'object').map((entry: Record<string, unknown>) => {
+    const { promoId, promoName, ...rest } = entry
+    return {
+      type: 'bundle',
+      ...rest,
+      promotionId: (entry.promotionId ?? promoId) as string,
+      promotionName: (entry.promotionName ?? promoName) as string,
+      discount: Number(entry.discount ?? 0),
+    } as AppliedPromotion
+  })
 }
 
 // ── Promotion ─────────────────────────────────────────────────────
@@ -766,6 +798,9 @@ export function toAppSettings(row: SettingsRow): AppSettings {
     palletMaxLoadHeightMm:
       (row as { pallet_max_load_height_mm?: number }).pallet_max_load_height_mm
       ?? AU_STANDARD_PALLET.maxLoadHeightMm,
+    // NX-0049 (mig 00151). Off when a row predates the column, as the column default.
+    putawayIgnoreCapacity:
+      (row as { putaway_ignore_capacity?: boolean }).putaway_ignore_capacity ?? false,
   }
 }
 
@@ -797,6 +832,7 @@ export function fromAppSettings(s: Partial<AppSettings>): Record<string, unknown
   if (s.palletBaseHeightMm !== undefined) row.pallet_base_height_mm = s.palletBaseHeightMm
   if (s.palletMaxLoadHeightMm !== undefined)
     row.pallet_max_load_height_mm = s.palletMaxLoadHeightMm
+  if (s.putawayIgnoreCapacity !== undefined) row.putaway_ignore_capacity = s.putawayIgnoreCapacity
   return row
 }
 

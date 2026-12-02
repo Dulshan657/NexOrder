@@ -2,6 +2,11 @@ import React, { useState, useMemo } from 'react';
 import type { Promotion, Product, HoReCa, User } from '../types';
 import { Plus, Pencil, Trash2, ToggleLeft, ToggleRight, Tag, Calendar } from 'lucide-react';
 import PromotionForm from './PromotionForm';
+import { ConfirmDialog } from './ui/ConfirmDialog';
+import { PageFrame } from './ui/PageFrame';
+import { PageHeader } from './ui/PageHeader';
+import { PageTabs } from './ui/PageTabs';
+import { ADMIN_TAB_LABELS } from '../lib/adminTabUrl';
 import { isPromotionActive } from '../pricing';
 
 interface PromotionAdminProps {
@@ -9,12 +14,21 @@ interface PromotionAdminProps {
     products: Product[];
     hoReCas: HoReCa[];
     users: User[];
-    onAdd: (promo: Promotion) => void;
-    onUpdate: (promo: Promotion) => void;
+    onAdd: (promo: Promotion) => Promise<void>;
+    onUpdate: (promo: Pick<Promotion, 'id'> & Partial<Promotion>) => Promise<void>;
     onDelete: (promoId: string) => void;
+    onError?: (message: string) => void;
 }
 
 type FilterTab = 'all' | 'active' | 'scheduled' | 'expired' | 'disabled';
+
+const FILTER_TABS: Array<{ id: FilterTab; label: string }> = [
+    { id: 'all', label: 'All' },
+    { id: 'active', label: 'Active' },
+    { id: 'scheduled', label: 'Scheduled' },
+    { id: 'expired', label: 'Expired' },
+    { id: 'disabled', label: 'Disabled' },
+];
 
 const TYPE_BADGES: Record<string, { bg: string; text: string }> = {
     percentage: { bg: 'bg-amber-100', text: 'text-amber-700' },
@@ -77,9 +91,10 @@ function formatValue(promo: Promotion): string {
     return '';
 }
 
-const PromotionAdmin: React.FC<PromotionAdminProps> = ({ promotions, products, hoReCas, users, onAdd, onUpdate, onDelete }) => {
+const PromotionAdmin: React.FC<PromotionAdminProps> = ({ promotions, products, hoReCas, users, onAdd, onUpdate, onDelete, onError }) => {
     const [filter, setFilter] = useState<FilterTab>('all');
     const [editingPromo, setEditingPromo] = useState<Promotion | null>(null);
+    const [promoToDelete, setPromoToDelete] = useState<Promotion | null>(null);
     const [showForm, setShowForm] = useState(false);
 
     const filtered = useMemo(() => {
@@ -96,41 +111,44 @@ const PromotionAdmin: React.FC<PromotionAdminProps> = ({ promotions, products, h
     }), [promotions]);
 
     const handleToggle = (promo: Promotion) => {
-        onUpdate({ ...promo, isActive: !promo.isActive });
+        // Only is_active, so the server can tell this apart from an edit: a promotion an order
+        // records as used (bundles only, today) is frozen, but can still be switched on or off.
+        onUpdate({ id: promo.id, isActive: !promo.isActive }).catch((err: unknown) => {
+            onError?.(err instanceof Error ? err.message : 'The promotion could not be changed.');
+        });
     };
 
-    const handleSave = (promo: Promotion) => {
+    // Throws on a refusal, which the form catches: it stays open and says why, and only a
+    // save that succeeded closes it.
+    const handleSave = async (promo: Promotion) => {
         if (editingPromo) {
-            onUpdate(promo);
+            await onUpdate(promo);
         } else {
-            onAdd(promo);
+            await onAdd(promo);
         }
         setShowForm(false);
         setEditingPromo(null);
     };
 
     return (
-        <div className="bg-white min-h-svh p-4 sm:p-6 lg:p-8 space-y-5 sm:space-y-6">
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                <div>
-                    <h2 className="text-lg sm:text-xl font-display font-bold text-stone-900">Promotions</h2>
-                    <p className="text-sm text-stone-500 mt-1">Manage discounts, deals, and clearance pricing</p>
-                </div>
-                <button onClick={() => { setEditingPromo(null); setShowForm(true); }}
-                    className="bg-emerald-600 text-white px-4 py-2.5 rounded-xl font-medium hover:bg-emerald-700 flex items-center gap-2 cursor-pointer shadow-sm">
-                    <Plus className="w-4 h-4" /> Create Promotion
-                </button>
-            </div>
-
-            {/* Filter Tabs */}
-            <div className="flex gap-1 mb-4 bg-stone-100 p-1 rounded-xl w-fit">
-                {(['all', 'active', 'scheduled', 'expired', 'disabled'] as FilterTab[]).map(tab => (
-                    <button key={tab} onClick={() => setFilter(tab)}
-                        className={`px-3 py-1.5 rounded-lg text-sm font-medium capitalize cursor-pointer transition-colors ${filter === tab ? 'bg-white shadow-sm text-stone-900' : 'text-stone-500 hover:text-stone-700'}`}>
-                        {tab} {counts[tab] > 0 && <span className="text-xs ml-1 opacity-60">({counts[tab]})</span>}
+        <PageFrame>
+            <PageHeader
+                title={ADMIN_TAB_LABELS.Promotions}
+                description="Manage discounts, deals, and clearance pricing"
+                actions={
+                    <button onClick={() => { setEditingPromo(null); setShowForm(true); }}
+                        className="bg-emerald-600 text-white px-3 py-1.5 touch-target-y text-sm rounded-lg font-medium hover:bg-emerald-700 flex items-center gap-2 cursor-pointer shadow-sm">
+                        <Plus className="w-4 h-4" /> Create Promotion
                     </button>
-                ))}
-            </div>
+                }
+            />
+
+            <PageTabs
+                ariaLabel="Promotion status"
+                tabs={FILTER_TABS.map(tab => ({ ...tab, badge: counts[tab.id] }))}
+                activeId={filter}
+                onChange={setFilter}
+            />
 
             {/* Table */}
             {filtered.length > 0 ? (
@@ -191,7 +209,7 @@ const PromotionAdmin: React.FC<PromotionAdminProps> = ({ promotions, products, h
                                                       className="p-1.5 rounded-lg text-stone-500 hover:text-stone-700 hover:bg-stone-100 cursor-pointer">
                                                       <Pencil className="w-4 h-4" />
                                                   </button>
-                                                  <button onClick={() => onDelete(promo.id)}
+                                                  <button onClick={() => setPromoToDelete(promo)} title="Delete" aria-label={`Delete ${promo.name}`}
                                                       className="p-1.5 rounded-lg text-stone-500 hover:text-red-600 hover:bg-red-50 cursor-pointer">
                                                       <Trash2 className="w-4 h-4" />
                                                   </button>
@@ -224,7 +242,19 @@ const PromotionAdmin: React.FC<PromotionAdminProps> = ({ promotions, products, h
                     onClose={() => { setShowForm(false); setEditingPromo(null); }}
                 />
             )}
-        </div>
+
+            <ConfirmDialog
+                open={!!promoToDelete}
+                title="Delete promotion"
+                message={`Delete "${promoToDelete?.name}"? This cannot be undone.`}
+                confirmLabel="Delete"
+                onConfirm={() => {
+                    if (promoToDelete) onDelete(promoToDelete.id);
+                    setPromoToDelete(null);
+                }}
+                onCancel={() => setPromoToDelete(null)}
+            />
+        </PageFrame>
     );
 };
 

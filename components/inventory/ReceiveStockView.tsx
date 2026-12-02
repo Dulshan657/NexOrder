@@ -35,7 +35,11 @@ import { buildScanIndex, normalizeScan } from '../../lib/scan/resolveScan'
 import { describeReceiveRefusal, resolveReceiveScan } from '../../lib/scan/receiveScan'
 import { useScanFlash } from '../../lib/scan/useScanFlash'
 import { useWedgeScanner } from '../../lib/scan/useWedgeScanner'
-import { History, PackagePlus, ScanLine } from 'lucide-react'
+import { History, ScanLine } from 'lucide-react'
+import { ADMIN_TAB_LABELS } from '../../lib/adminTabUrl'
+import { PageFrame } from '../../components/ui/PageFrame'
+import { PageHeader } from '../../components/ui/PageHeader'
+import { HelpLink } from '../help/HelpLink'
 
 interface ReceiveStockViewProps {
   products: Product[]
@@ -381,7 +385,8 @@ const ReceiveStockView: React.FC<ReceiveStockViewProps> = ({ products, currentUs
 
   const setQuarantine = (next: boolean) => {
     setQuarantineAll(next)
-    setStaging((prev) => ({ ...prev, lines: prev.lines.map((l) => ({ ...l, quarantine: next })) }))
+    // A "Not this product?" line (NX-0050) stays held whatever the header says.
+    setStaging((prev) => ({ ...prev, lines: prev.lines.map((l) => ({ ...l, quarantine: l.labelMismatch ? true : next })) }))
   }
 
   // ── Scanning ───────────────────────────────────────────────────────────────
@@ -546,6 +551,9 @@ const ReceiveStockView: React.FC<ReceiveStockViewProps> = ({ products, currentUs
       ...(l.barcode.trim() ? { barcode: l.barcode.trim() } : {}),
       plate_key: l.plateKey,
       ...(l.quarantine ? { quarantine: true } : {}),
+      ...(l.labelMismatch
+        ? { label_mismatch: { scanned_code: l.labelMismatch.scannedCode, label_product_id: l.labelMismatch.labelProductId } }
+        : {}),
     }))
     // Only plates carrying a VALID line: an empty plate is rejected server-side.
     const platePayload: ReceiptPlate[] = plates
@@ -564,6 +572,9 @@ const ReceiveStockView: React.FC<ReceiveStockViewProps> = ({ products, currentUs
         destName,
         warehouseId: result.location_id ?? null,
         recommendations,
+        // NX-0032: booked, but a home bin could not be read, so no task exists.
+        putawayError: result.putaway_error ?? null,
+        putawayLines: result.putaway_lines,
       })
       resetReceipt()
     } catch (err) {
@@ -628,18 +639,12 @@ const ReceiveStockView: React.FC<ReceiveStockViewProps> = ({ products, currentUs
     // A flex column so the scan bar can be the LAST item below `lg` (a bottom
     // dock must be — see StickyScanBar) while sitting right under the delivery
     // strip in the DOM, which is where it belongs on a desk and in focus order.
-    <div className="bg-white min-h-svh p-4 sm:p-6 xl:p-8 flex flex-col gap-4 sm:gap-5">
-      <div className="flex items-center gap-3">
-        <div className="p-2 rounded-lg bg-nexgen-blue/10">
-          <PackagePlus className="w-5 h-5 text-nexgen-blue" aria-hidden="true" />
-        </div>
-        <div>
-          <h1 className="text-lg sm:text-xl font-display font-bold text-stone-900">Receive Stock</h1>
-          <p className="text-xs text-stone-600 mt-0.5">
-            Pick the supplier, then scan each carton. Scanning the same product again counts it.
-          </p>
-        </div>
-      </div>
+    <PageFrame column>
+      <PageHeader
+        title={ADMIN_TAB_LABELS.Receiving}
+        description="Pick the supplier, then scan each carton as it comes in."
+        actions={<HelpLink slug="receive-a-delivery" topic="receiving a delivery" />}
+      />
 
       {received ? (
         <ReceiveSuccessCard
@@ -704,10 +709,10 @@ const ReceiveStockView: React.FC<ReceiveStockViewProps> = ({ products, currentUs
             userName={currentUser.name}
           />
 
-          {/* `bleed="xl"` because THIS page pads `p-4 sm:p-6 xl:p-8`. The order
-              classes go on the bar ITSELF: a wrapper would become sticky's
-              containing block, exactly the bar's height, and it would never pin. */}
-          <StickyScanBar bleed="xl" position="adaptive" className="order-last mt-auto lg:order-none lg:mt-0">
+          {/* The order classes go on the bar ITSELF: a wrapper would become
+              sticky's containing block, exactly the bar's height, and it would
+              never pin. */}
+          <StickyScanBar position="adaptive" className="order-last mt-auto lg:order-none lg:mt-0">
               <ReceiveWorkBar
                 searchWrapRef={searchWrapRef}
                 search={search}
@@ -786,6 +791,7 @@ const ReceiveStockView: React.FC<ReceiveStockViewProps> = ({ products, currentUs
                 {mixedPlates.map((plate) => (
                   <React.Fragment key={plate.key}>
                     <MixedPalletCard
+                      realProductPool={products}
                       plate={plate}
                       label={plateLabel(plates, plate.key)}
                       lines={picked.filter((l) => l.plateKey === plate.key)}
@@ -824,6 +830,7 @@ const ReceiveStockView: React.FC<ReceiveStockViewProps> = ({ products, currentUs
                       requirement={requirementFor(line.productId)}
                       highlighted={touchedKey === line.key}
                       productPool={searchPool}
+                      realProductPool={products}
                       onChooseProduct={(p) => updateLine(line.key, {
                         productId: p.id,
                         uomId: scanUomFor(p)?.id ?? null,
@@ -839,7 +846,7 @@ const ReceiveStockView: React.FC<ReceiveStockViewProps> = ({ products, currentUs
       )}
 
       <RecentReceiptsPanel />
-    </div>
+    </PageFrame>
   )
 }
 

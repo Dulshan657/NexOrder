@@ -20,6 +20,9 @@
 // capacity that stopped it -- otherwise the planner would quietly pour the
 // remainder back into the slot the max exists to protect.
 //
+// A third question, added by NX-0033: does the line go straight onto the Walk,
+// or does a person have to confirm it first? See goesStraightToWalk below.
+//
 // Pure: no I/O. The caller (putawayTasks.ts) loads the home row and candidates,
 // and the fill itself stays planPutaway's job.
 
@@ -52,6 +55,8 @@ export interface HomeFirstInput {
   unitLoad: boolean
   home: HomeSlot | null
   candidates: ReadonlyArray<AnchorCandidate>
+  /** NX-0049: app_settings.putaway_ignore_capacity -- space is unlimited. */
+  ignoreCapacity?: boolean
 }
 
 export type SuggestionSource = 'home' | 'overflow' | 'engine'
@@ -68,8 +73,36 @@ export interface HomeFirstPlan {
   suggestMakeHome: boolean
 }
 
+/**
+ * Does a line go straight onto the Walk (NX-0033), or wait for a person?
+ *
+ * Straight to the walk: the home has room (source 'home'), the product has no
+ * home (source 'engine'), or the line is a single-product pallet (a unit load)
+ * whatever its source. The one exception is a loose overflow line -- the home
+ * is full, or unusable -- where a person confirms the overflow bin first. A line
+ * with no bin at all (the residual no bin can hold) has nothing to assign, so it
+ * stays a suggestion for the desk.
+ */
+export function goesStraightToWalk(a: {
+  source: SuggestionSource
+  unitLoad: boolean
+  locationId: number | null
+}): boolean {
+  return a.locationId !== null && (a.source !== 'overflow' || a.unitLoad)
+}
+
+export interface HeadroomOptions {
+  /**
+   * NX-0049: the owner's "space is unlimited for now". Neither capacity nor
+   * max_qty bounds the home, so it always takes the whole line and nothing
+   * overflows. Off by default (app_settings.putaway_ignore_capacity).
+   */
+  ignoreCapacity?: boolean
+}
+
 /** Base units the home bin can still take, bounded by max_qty AND capacity. */
-export function homeHeadroom(home: HomeSlot, sizeFactor: number): number {
+export function homeHeadroom(home: HomeSlot, sizeFactor: number, opts: HeadroomOptions = {}): number {
+  if (opts.ignoreCapacity) return Infinity
   const factor = sizeFactor > 0 ? sizeFactor : 1
   const byMax = home.maxQty === null ? Infinity : home.maxQty - home.onHand - home.pendingQty
   const byCapacity = home.capacitySlots === null
@@ -97,7 +130,7 @@ export function orderByAnchor(
 }
 
 export function planHomeFirst(input: HomeFirstInput): HomeFirstPlan {
-  const { quantity, sizeFactor, unitLoad, home, candidates } = input
+  const { quantity, sizeFactor, unitLoad, home, candidates, ignoreCapacity } = input
 
   if (!home) {
     return {
@@ -123,7 +156,7 @@ export function planHomeFirst(input: HomeFirstInput): HomeFirstPlan {
     }
   }
 
-  const room = homeHeadroom(home, sizeFactor)
+  const room = homeHeadroom(home, sizeFactor, { ignoreCapacity })
   // Finishing the line takes the exact remainder; a partial fill takes whole
   // units only, so no sub-unit sliver is stranded (as planPutaway does).
   const homeQty = room + EPS >= quantity ? quantity : Math.floor(room + EPS)

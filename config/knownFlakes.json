@@ -18,5 +18,10 @@
     "file": "__tests__/hoReCaFormReps.test.tsx",
     "reason": "jsdom timeout in the loaded full suite (seen at 11 workers by the gate's ninth review); passes 3/3 alone on tip and base.",
     "since": "2026-10-13"
+  },
+  {
+    "file": "__tests__/kitchenHomeView.test.tsx",
+    "reason": "jsdom timeout in the loaded full suite (31s against a 5s limit, with about 1.65 GB of memory free afterwards); passes 3/3 alone on tip and base. Seen by the gate on PR #33, 2026-11-05. Fix the test's render cost, then delete this entry.",
+    "since": "2026-11-05"
   }
 ]

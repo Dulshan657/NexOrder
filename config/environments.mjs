@@ -98,6 +98,7 @@ export const ALL_MODULES = [
   'field_ops',
   'inventory_dispatch',
   'voice_assistant',
+  'warehouse_3d',
 ]
 
 /**
@@ -117,6 +118,9 @@ export const MODULE_REQUIRES = {
   promotions: ['sales_orders'],
   invoicing: ['sales_orders'],
   voice_assistant: ['sales_orders'],
+  // The 3D live map (NX-0035) is a view of the warehouse map, which is
+  // inventory_dispatch's. Dev-only for now; a tenant gets it by adding the slug.
+  warehouse_3d: ['inventory_dispatch'],
 }
 
 /**
@@ -244,7 +248,7 @@ export const TARGETS = {
       title: 'Nex Order — wholesale operations, end to end',
       description:
         'Order management for wholesale distribution: inbound purchase orders read ' +
-        'straight from your inbox, pickers routed bin by bin through the racks, and ' +
+        'straight from your inbox, pickers routed location by location through the racks, and ' +
         'tier pricing, stock and invoicing on one ledger.',
       ogImage: '/og-image.png',
 
@@ -488,9 +492,11 @@ export const TARGETS = {
      * the functions, in that order. The frontend half is compiled out rather
      * than hidden, so nothing here takes effect until the bundle is rebuilt.
      *
-     * `voice_assistant` (2026-10-20) is deliberately NOT listed: the owner's
-     * call on 2026-10-22 was that Amadiya gets no new features yet. Adding it
-     * later is this one edit plus the release steps above.
+     * `voice_assistant` (2026-10-20) is deliberately NOT listed. The owner's call
+     * of 2026-10-22 was that Amadiya gets no new features yet; by owner decision
+     * of 2026-11-05 Amadiya moves to current code for the McCurrie run, and
+     * `voice_assistant` remains deliberately unlisted. Adding it later is this
+     * one edit plus the release steps above.
      */
     modules: ['sales_orders', 'inventory_dispatch'],
 
