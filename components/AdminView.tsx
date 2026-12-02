@@ -66,6 +66,7 @@ const WhereIsItScreen = MODULE_INVENTORY_DISPATCH ? lazyWithRetry(() => import('
 const StocktakePage = MODULE_INVENTORY_DISPATCH ? lazyWithRetry(() => import('./inventory/StocktakePage')) : null;
 const DispatchedOrdersView = MODULE_INVENTORY_DISPATCH ? lazyWithRetry(() => import('./inventory/DispatchedOrdersView')) : null;
 const DocumentsView = MODULE_INVENTORY_DISPATCH ? lazyWithRetry(() => import('./inventory/DocumentsView')) : null;
+const OfficeDifferencesView = MODULE_INVENTORY_DISPATCH ? lazyWithRetry(() => import('./inventory/OfficeDifferencesView')) : null;
 const WarehousePage = MODULE_INVENTORY_DISPATCH ? lazyWithRetry(() => import('./inventory/warehouse/WarehousePage')) : null;
 
 interface AdminViewProps {
@@ -200,6 +201,7 @@ const AdminView: React.FC<AdminViewProps> = (props) => {
                 {MODULE_INVENTORY_DISPATCH && props.activeTab === 'Pick Queue' && <PickQueueView currentUser={props.currentUser} />}
                 {MODULE_INVENTORY_DISPATCH && props.activeTab === 'Dispatched' && <DispatchedOrdersView orders={props.allOrders} currentUser={props.currentUser} onViewDetail={props.onViewOrderDetail} />}
                 {MODULE_INVENTORY_DISPATCH && props.activeTab === 'Documents' && (props.currentUser.role === UserRole.ADMIN || props.currentUser.role === UserRole.MANAGER || props.currentUser.role === UserRole.WAREHOUSE) && <DocumentsView />}
+                {MODULE_INVENTORY_DISPATCH && OfficeDifferencesView && props.activeTab === 'Differences' && (props.currentUser.role === UserRole.ADMIN || props.currentUser.role === UserRole.MANAGER) && <OfficeDifferencesView />}
                 {MODULE_INVENTORY_DISPATCH && props.activeTab === 'Warehouse' && (props.currentUser.role === UserRole.ADMIN || props.currentUser.role === UserRole.MANAGER || props.currentUser.role === UserRole.WAREHOUSE) && <WarehousePage currentUser={props.currentUser} onOpenDesigner={props.currentUser.role === UserRole.ADMIN ? openDesigner : undefined} onNavigateSetup={openSetupTarget} />}
                 {MODULE_FIELD_OPS && props.activeTab === 'Scheduled Visits' && props.routes && props.onSetRoutes && props.addToast && (
                     <ScheduledVisitsAdmin routes={props.routes} users={props.users} hoReCas={props.hoReCas} visits={props.visits ?? []} currentUser={props.currentUser} onSetRoutes={props.onSetRoutes} addToast={props.addToast} />

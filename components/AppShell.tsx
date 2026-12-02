@@ -185,6 +185,7 @@ import {
     ClipboardList,
     Send,
     FileText,
+    FileWarning,
     FilePlus,
     LayoutGrid,
     Home,
@@ -1191,6 +1192,13 @@ const AppShellInner: React.FC<AppShellInnerProps> = ({
                                 onClick={() => { setAdminView('Documents'); setIsSidebarOpen(false); }}
                             >
                                 Documents
+                            </SidebarNavItem>
+                            <SidebarNavItem
+                                icon={FileWarning}
+                                active={adminView === 'Differences'}
+                                onClick={() => { setAdminView('Differences'); setIsSidebarOpen(false); }}
+                            >
+                                Differences
                             </SidebarNavItem>
                             <SidebarNavItem
                                 icon={LayoutGrid}

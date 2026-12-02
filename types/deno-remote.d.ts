@@ -19,6 +19,19 @@ declare module 'https://esm.sh/zod@3.23.8' {
   export * from 'zod/v3'
 }
 
+// `pdf-lib` is not a Node dependency, so it cannot be aliased. `_shared/orderDocuments.ts`
+// is pulled in by `__tests__/orderDocuments.warehouseAdvice.test.ts` (NX-0051) and uses
+// `PDFFont` / `PDFPage` as types, which the wildcard below cannot provide. Declare the
+// names the functions import, loosely: Deno type-checks the real ones (check:edge-types).
+declare module 'https://esm.sh/pdf-lib@1.17.1' {
+  export const PDFDocument: any
+  export const StandardFonts: any
+  export function rgb(r: number, g: number, b: number): any
+  export type PDFFont = any
+  export type PDFPage = any
+  export type PDFImage = any
+}
+
 // Anything else imported by URL is only ever reached through Deno-side code.
 declare module 'https://esm.sh/*'
 declare module 'https://deno.land/*'

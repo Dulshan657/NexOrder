@@ -190,6 +190,57 @@ export async function confirmOverflowPutaway(
   return { assignedId: Number(data?.assigned_id ?? recommendationId) }
 }
 
+/** Would the server refuse this putaway line at this location (NX-0049)? The
+ *  home rule, then one product per location, asked by check-putaway-location
+ *  through wie_home_block. Resolves to the refusal text, or null when allowed.
+ *  Throws when the check could not be made. */
+export async function checkPutawayLocation(
+  recommendationId: number,
+  locationCode: string,
+): Promise<string | null> {
+  const query = `recommendationId=${recommendationId}&locationCode=${encodeURIComponent(locationCode)}`
+  const { data, error } = await supabase.functions.invoke<{ ok: true; refusal: string | null }>(
+    `check-putaway-location?${query}`,
+    { method: 'GET' },
+  )
+  if (error) {
+    throw new Error(await extractFunctionErrorMessage(error, 'Could not check that location, try again.'))
+  }
+  return typeof data?.refusal === 'string' && data.refusal.length > 0 ? data.refusal : null
+}
+
+/** NX-0050: the carton on a Walk stop is not what its label says. The server
+ *  records the real product (counted), held, closes the stop, plans a held
+ *  putaway and tells the desk. Throws the server's words on a refusal. */
+export async function reportWrongProduct(input: {
+  recommendationId: number
+  realProductId: number
+  quantity: number
+  scannedCode?: string
+}): Promise<{ mismatchId: number; held: boolean; heldTasks: Array<{ recommendationId: number; locationId: number | null }> }> {
+  const { data, error } = await supabase.functions.invoke<{
+    ok: true
+    mismatchId: number
+    held: boolean
+    heldTasks: Array<{ recommendationId: number; locationId: number | null }>
+  }>('report-wrong-product', {
+    body: {
+      recommendation_id: input.recommendationId,
+      real_product_id: input.realProductId,
+      quantity: input.quantity,
+      ...(input.scannedCode ? { scanned_code: input.scannedCode } : {}),
+    },
+  })
+  if (error) throw new Error(await extractFunctionErrorMessage(error, 'Could not record it, try again.'))
+  return { mismatchId: Number(data?.mismatchId ?? 0), held: data?.held === true, heldTasks: data?.heldTasks ?? [] }
+}
+
+/** NX-0050: an Admin or Manager marks a label mismatch as dealt with. */
+export async function resolveLabelMismatch(id: number): Promise<void> {
+  const { error } = await supabase.functions.invoke('resolve-label-mismatch', { body: { id } })
+  if (error) throw new Error(await extractFunctionErrorMessage(error, 'Could not mark it resolved, try again.'))
+}
+
 /** Send a queued line to the Walk run without moving any stock. */
 export function assignPutaway(input: Omit<DecidePutawayInput, 'assignOnly'>): Promise<DecidePutawayResult> {
   return decidePutaway({ ...input, assignOnly: true })
