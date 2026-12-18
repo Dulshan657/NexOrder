@@ -122,8 +122,8 @@ describe('attachmentPath', () => {
 
   it('keeps names Storage already accepts as they are', () => {
     expect(attachmentPath('p', 0, 'PO (1).pdf')).toBe('p/0-PO (1).pdf')
-    expect(attachmentPath('p', 2, "Order #5 - O'Brien & Co, 50%.pdf"))
-      .toBe("p/2-Order _5 - O'Brien & Co, 50_.pdf")
+    expect(attachmentPath('p', 2, "Order 5 - O'Brien & Co, $50 @ 10:30; v1+2=3!.pdf"))
+      .toBe("p/2-Order 5 - O'Brien & Co, $50 @ 10:30; v1+2=3!.pdf")
   })
 
   it('always returns a key Supabase Storage accepts', () => {
