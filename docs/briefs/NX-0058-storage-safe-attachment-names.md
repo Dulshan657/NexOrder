@@ -59,3 +59,18 @@ by listing the prefix, not by recomputing the name.
 - Any Amadiya change — `po_inbox` is not enabled there.
 
 ## FINAL
+
+| Acceptance | Status | Evidence | Note |
+|---|---|---|---|
+| A1 | claimed | `attachmentPath > replaces the ~ Outlook puts on inline images` fails on base, passes on tip (check:brief) | |
+| A2 | claimed | `attachmentPath > replaces non-ASCII letters` fails on base, passes on tip (check:brief) | |
+| A3 | claimed | `attachmentPath > always returns a key Supabase Storage accepts` fails on base, passes on tip (check:brief) — 15 hostile names, each matched against storage-api's isValidKey pattern | |
+| A4 | claimed | `attachmentPath > keeps names Storage already accepts as they are` passes; the 6 pre-existing `attachmentPath` tests pass unchanged (41/41 in poInbox.pollDispatch + poInbox.archivePaths) | |
+| A5 | claimed | 2026-12-18: `poll-inbox` + `retry-email-account` deployed to dev (`uqvekvavkjjurpqtovbq`) from `600137b`, owner consent. One cron-token poll returned `status: ok, newMessages: 3`. The stuck "RE: test" message is stored as `…/0-_WRD0000.jpg`; `email_accounts.last_error` NULL, `consecutive_failures` 0 | Dev's backoff (`next_retry_at`) was reset to now() so the check did not wait 7 min |
+
+### Not claimed
+
+- The new names were not exercised through PO extraction or the PO Inbox viewer: the stuck message was a plain "RE: test", not a purchase order. Readers list the prefix rather than recompute names, so no change is expected, but nothing here proves it in a browser.
+- Gmail was not exercised: dev has no Gmail OAuth client, so only the Outlook path ran.
+- dev's two functions now run this branch, not `main`, until this merges (or `main` is redeployed); the frontend is untouched.
+- Nothing was deployed to Amadiya; `po_inbox` is not enabled there.
