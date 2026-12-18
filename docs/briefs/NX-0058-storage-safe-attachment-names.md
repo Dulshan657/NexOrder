@@ -15,7 +15,8 @@
   "failFirst": [
     { "file": "__tests__/poInbox.pollDispatch.test.ts", "test": "attachmentPath > replaces the ~ Outlook puts on inline images", "proves": ["A1"] },
     { "file": "__tests__/poInbox.pollDispatch.test.ts", "test": "attachmentPath > replaces non-ASCII letters", "proves": ["A2"] },
-    { "file": "__tests__/poInbox.pollDispatch.test.ts", "test": "attachmentPath > always returns a key Supabase Storage accepts", "proves": ["A3"] }
+    { "file": "__tests__/poInbox.pollDispatch.test.ts", "test": "attachmentPath > always returns a key Supabase Storage accepts", "proves": ["A3"] },
+    { "file": "__tests__/poInbox.pollDispatch.test.ts", "test": "attachmentPath > keeps names Storage already accepts as they are", "proves": ["A4"] }
   ],
   "allow": []
 }
@@ -65,7 +66,7 @@ by listing the prefix, not by recomputing the name.
 | A1 | claimed | `attachmentPath > replaces the ~ Outlook puts on inline images` fails on base, passes on tip (check:brief) | |
 | A2 | claimed | `attachmentPath > replaces non-ASCII letters` fails on base, passes on tip (check:brief) | |
 | A3 | claimed | `attachmentPath > always returns a key Supabase Storage accepts` fails on base, passes on tip (check:brief) — 15 hostile names, each matched against storage-api's isValidKey pattern | |
-| A4 | claimed | `attachmentPath > keeps names Storage already accepts as they are` passes; the 6 pre-existing `attachmentPath` tests pass unchanged (41/41 in poInbox.pollDispatch + poInbox.archivePaths) | |
+| A4 | claimed | `attachmentPath > keeps names Storage already accepts as they are` fails on base (its `#`/`%` case), passes on tip (check:brief); the 6 pre-existing `attachmentPath` tests pass unchanged (41/41 in poInbox.pollDispatch + poInbox.archivePaths) | |
 | A5 | claimed | 2026-12-18: `poll-inbox` + `retry-email-account` deployed to dev (`uqvekvavkjjurpqtovbq`) from `600137b`, owner consent. One cron-token poll returned `status: ok, newMessages: 3`. The stuck "RE: test" message is stored as `…/0-_WRD0000.jpg`; `email_accounts.last_error` NULL, `consecutive_failures` 0 | Dev's backoff (`next_retry_at`) was reset to now() so the check did not wait 7 min |
 
 ### Not claimed
