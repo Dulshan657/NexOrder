@@ -9,10 +9,15 @@ import { readEnv, sanitizeForLog } from './env.ts'
 import { GmailError } from './gmail.ts'
 import { GraphError } from './graph.ts'
 
-// Slashes + ASCII control chars + DEL. Constructed via RegExp so the
-// literal control codes never appear in source text (which some editors
-// will silently normalize away).
-const PATH_UNSAFE = new RegExp('[/\\\\\\u0000-\\u001F\\u007F]', 'g')
+// Every character Supabase Storage will NOT accept in an object key, plus
+// '/' (a filename must stay one path segment). An ALLOW-list on purpose:
+// storage-api's isValidKey accepts only `\w / ! - . * ' ( ) space & $ @ = ;
+// : + , ?` and answers anything else — Outlook's inline `~WRD0000.jpg`, a
+// '%', '#', any non-ASCII letter — with 400 `Invalid key`, which fails the
+// whole message and stalls the mailbox behind it (NX-0058). `\w` without the
+// `u` flag is ASCII-only, matching the server. Control chars and '\' fall
+// outside the set too, so they need no separate rule.
+const PATH_UNSAFE = /[^A-Za-z0-9_!\-.*'() &$@=;:+,?]/g
 
 /**
  * Constant-time compare for two short strings. Defends against timing
@@ -75,7 +80,7 @@ export function attachmentPath(prefix: string, index: number, filename: string):
   const cleaned = filename
     .replace(/\\/g, '/')                       // normalize Windows slashes
     .replace(/\.\.+/g, '_')                    // strip parent-dir traversal
-    .replace(PATH_UNSAFE, '_')                 // strip slashes + control chars
+    .replace(PATH_UNSAFE, '_')                 // anything Storage rejects, and slashes
     .replace(/^\.+/, '_')                      // strip leading dots (hidden files)
     .slice(0, 200)
     .trim()

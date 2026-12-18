@@ -111,6 +111,36 @@ describe('attachmentPath', () => {
     expect(result.startsWith('p/0-')).toBe(true)
     expect(result.length).toBeLessThanOrEqual(220)
   })
+
+  it('replaces the ~ Outlook puts on inline images', () => {
+    expect(attachmentPath('p', 0, '~WRD0000.jpg')).toBe('p/0-_WRD0000.jpg')
+  })
+
+  it('replaces non-ASCII letters', () => {
+    expect(attachmentPath('p', 0, 'Müller Bestellung.pdf')).toBe('p/0-M_ller Bestellung.pdf')
+  })
+
+  it('keeps names Storage already accepts as they are', () => {
+    expect(attachmentPath('p', 0, 'PO (1).pdf')).toBe('p/0-PO (1).pdf')
+    expect(attachmentPath('p', 2, "Order #5 - O'Brien & Co, 50%.pdf"))
+      .toBe("p/2-Order _5 - O'Brien & Co, 50_.pdf")
+  })
+
+  it('always returns a key Supabase Storage accepts', () => {
+    // storage-api's isValidKey: anything else is answered 400 `Invalid key`.
+    const STORAGE_KEY = /^(\w|\/|!|-|\.|\*|'|\(|\)| |&|\$|@|=|;|:|\+|,|\?)*$/
+    const hostile = [
+      '~WRD0000.jpg', 'report%20final.pdf', 'PO#12.pdf', '[draft]{v2}.pdf',
+      '<order>.pdf', 'a|b^c`d.pdf', '"quoted".pdf', 'invoice 📄.pdf',
+      'Ångström.pdf', '注文書.pdf', 'tab\there.pdf', 'a/b\\c.pdf', '../../x.pdf',
+      '~$temp.docx', 'naïve café.xlsx',
+    ]
+    for (const name of hostile) {
+      const key = attachmentPath('acct-1/AAMkAGI=', 0, name)
+      expect(key, name).toMatch(STORAGE_KEY)
+      expect(key.startsWith('acct-1/AAMkAGI=/0-'), name).toBe(true)
+    }
+  })
 })
 
 describe('formatLastError', () => {
