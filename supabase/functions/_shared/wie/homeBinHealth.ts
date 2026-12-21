@@ -40,6 +40,7 @@
 
 import { homeHeadroom } from './homeFirst.ts'
 import { describeBin, planSlotting, type SlottingInput } from './slotting.ts'
+import { sameBrand } from './locationMix.ts'
 
 export type HomeBinProblemCode =
   | 'inactive'
@@ -153,11 +154,19 @@ export interface HomeBinCandidateFactsRow extends HomeBinFactsRow {
   bin_name: string | null
   /** Primary homes of other products at this bin, lowest product id first. */
   other_home_skus: string[] | null
+  /** NX-0059 (mig 00153): this product's brand. */
+  brand?: string | null
+  /** NX-0059 (mig 00153): the brands of other_home_skus, in the same order. */
+  other_home_brands?: (string | null)[] | null
 }
 
 export interface HomeBinCandidateFacts extends HomeBinFacts {
   binName: string | null
   otherHomeSkus: string[]
+  /** This product's brand (NX-0059). */
+  brand: string | null
+  /** The brands of otherHomeSkus, same order (NX-0059). */
+  otherHomeBrands: (string | null)[]
 }
 
 /** One bin a Manager may pick as a product's home. */
@@ -214,6 +223,8 @@ export function homeBinCandidateFactsFromRow(
     ...homeBinFactsFromRow(row, warehouseId),
     binName: row.bin_name ?? null,
     otherHomeSkus: row.other_home_skus ?? [],
+    brand: row.brand ?? null,
+    otherHomeBrands: row.other_home_brands ?? [],
   }
 }
 
@@ -299,10 +310,20 @@ export function homeBinProblems(f: HomeBinFacts): HomeBinProblem[] {
  * so `full` means no room for even one unit and a bin that is empty passes.
  */
 export function homeChoiceRefusal(f: HomeBinCandidateFacts): string | null {
-  if (f.otherHomeSkus.length > 0) {
+  if (f.otherHomeSkus.length > 0 && !sharesBrandWithOtherHomes(f)) {
     return `${f.binCode} is the home location of ${f.otherHomeSkus[0]}; choose another location.`
   }
   return homeBinProblems(f)[0]?.message ?? null
+}
+
+/**
+ * NX-0059: every product homed at the bin has this product's non-blank brand
+ * (the NX-0049 sharing rule, locationMix sameBrand). Fails closed: a brand
+ * list that does not cover every other home never shares.
+ */
+function sharesBrandWithOtherHomes(f: HomeBinCandidateFacts): boolean {
+  return f.otherHomeBrands.length === f.otherHomeSkus.length
+    && f.otherHomeBrands.every((b) => sameBrand(b, f.brand))
 }
 
 /** The bins a product can be given as its home, in code order. */
