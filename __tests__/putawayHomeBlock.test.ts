@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // wie_home_block's answer into the error the floor reads, and fails closed when
 // the answer cannot be read. The rpc is stubbed; the rule itself is tested in
 // homeBinEnforced.integration.test.ts.
-import { HOME_UNAVAILABLE, refuseIfHomeBlocked } from '../supabase/functions/_shared/putawayHomeBlock'
+import { HOME_UNAVAILABLE, homeBlockAskedEarly, refuseIfHomeBlocked } from '../supabase/functions/_shared/putawayHomeBlock'
 import { EdgeFunctionError } from '../supabase/functions/_shared/errors'
 
 const HOME_MESSAGE =
@@ -75,5 +75,19 @@ describe('refuseIfHomeBlocked', () => {
     expect(err.code).toBe('INTERNAL')
     expect(err.message).toBe(HOME_UNAVAILABLE)
     expect(logged).toHaveBeenCalledWith(expect.stringContaining('unexpected reply'))
+  })
+})
+
+// NX-0059: making a home of a location already home to a same-brand product.
+// The early home-rule check reads the location as another product's home, as
+// the home is not saved yet; when a home is being made for a product with none,
+// the check is the chooser's (loadHomeChoiceRefusal) and the transaction's,
+// which saves the home first and re-asks the rule for every line.
+describe('homeBlockAskedEarly', () => {
+  it('asks early unless a home is being made for a product that has none', () => {
+    expect(homeBlockAskedEarly({ makeHome: false, existingHomeLocationId: null })).toBe(true)
+    expect(homeBlockAskedEarly({ makeHome: false, existingHomeLocationId: 12 })).toBe(true)
+    expect(homeBlockAskedEarly({ makeHome: true, existingHomeLocationId: 12 })).toBe(true)
+    expect(homeBlockAskedEarly({ makeHome: true, existingHomeLocationId: null })).toBe(false)
   })
 })

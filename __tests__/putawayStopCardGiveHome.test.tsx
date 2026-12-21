@@ -334,6 +334,26 @@ describe('putaway walk card — a product with no home', () => {
     expect(toastMock).toHaveBeenCalledWith(`Placed in ${CHOSEN} — it is now ${SKU}'s home location`, 'success')
   })
 
+  it('scanning the chosen home skips the location check: the chooser judged it, and the home is not set until Confirm (NX-0059)', async () => {
+    withChoices()
+    // As the server answers today for a location that is home to a same-brand
+    // product: the home rule refuses a product that has no home there YET.
+    const checkLocation = vi.fn().mockResolvedValue(`${CHOSEN} is the home location of TST-WALK-900; choose another location.`)
+    render(
+      <PutawayStopCard
+        row={row()} bin={BIN} sequence={1} legDistanceM={5} reachable active disabled={false}
+        warehouseId={2873} canSetHome unlabelledTwins={[]} checkLocation={checkLocation}
+        onActivate={() => {}} onDone={() => {}}
+      />,
+    )
+    open()
+    giveHome()
+    scanBin(`Scan ${CHOSEN} — it becomes the home location`, CHOSEN)
+    expect(await screen.findByLabelText(/How much did you put away/)).toBeTruthy()
+    expect(checkLocation).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('puts the focus on the scan field of the stop once a home is chosen, so the gun can scan', () => {
     withChoices()
     mount()

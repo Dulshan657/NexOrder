@@ -353,8 +353,11 @@ COMMIT;
 --     FROM public.wie_home_bin_candidate_facts(<warehouse>, <product>)
 --    WHERE bin_code LIKE '%-L1';
 --
--- Rollback: re-run 00144 section 1 (drops this form, re-creates the BIN-only
---   one) and 00142 section 4 (wie_complete_putaway_many_tx). Roll back the
---   NX-0059 homeBinHealth.ts first: it reads the two new columns, and without
---   them every other product's home is refused, as before.
+-- Rollback: roll back the NX-0059 edge functions first (homeBinHealth.ts
+--   reads the two new columns; without them every other product's home is
+--   refused, as before). Then
+--     DROP FUNCTION public.wie_home_bin_candidate_facts(INT,INT,INT,BIGINT[]);
+--   (its return type differs, so CREATE OR REPLACE cannot replace it), re-run
+--   00144 section 1 with its grants, and re-run 00142 section 4
+--   (wie_complete_putaway_many_tx) with its grants.
 -- =============================================================================

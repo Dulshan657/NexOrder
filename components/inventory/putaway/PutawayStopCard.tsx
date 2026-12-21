@@ -368,7 +368,10 @@ export const PutawayStopCard: React.FC<PutawayStopCardProps> = ({
       }
       setOverflowConfirmed(true)
       addToast(confirmCopy.confirmed, 'success')
-    } else if (checkLocation) {
+    } else if (checkLocation && !homeTarget) {
+      // NX-0059: not for a home the manager just chose. The chooser judged it,
+      // and the server's rule would read a location shared with a same-brand
+      // product as another product's home, as the home is only saved at Confirm.
       // NX-0049: would the server refuse this location? Asked here so the walker
       // reads it before counting. A confirm stop was already judged above.
       let refusal: string | null = null
