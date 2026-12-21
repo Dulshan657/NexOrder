@@ -65,7 +65,16 @@ only the floor pallets.
   - `__tests__/homeChoiceRefusal.sameBrand.test.ts` (fail-first, A2): pure function cases, covering same brand,
     a different brand, a blank brand, and mixed brands;
   - `__tests__/homeChoicesRackLevels.integration.test.ts` (A3, A6), on dev and rolled back.
-- No frontend change. `home-bin-choices` and `complete-putaway` already call these functions.
+- **Two earlier checks would still refuse a same-brand home** (found in review). Both ask `wie_home_block`
+  before the home is saved, so they read the location as another product's home:
+  - `complete-putaway` asks it before deciding. When a home is being made for a product with none, it no
+    longer asks then (`homeBlockAskedEarly` in `_shared/putawayHomeBlock.ts`), because
+    `loadHomeChoiceRefusal` and the transaction judge that request. It asks afterwards if no home ends up
+    being made.
+  - the Walk card's location check at the scan (`PutawayStopCard`) is skipped for the home the manager just
+    chose. The card already refuses any other location while a home is chosen.
+- **`loadCandidates` reads the candidates in pages of 1000.** With rack levels included, a large racked site
+  can exceed the hosted API's row cap, and the locations whose codes sort last would silently drop out.
 
 ## Out of scope
 
