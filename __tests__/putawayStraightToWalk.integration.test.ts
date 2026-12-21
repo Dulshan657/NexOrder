@@ -546,15 +546,20 @@ describe('NX-0033 straight to the walk (live RPCs, rollback-isolated)', () => {
 
       const f = facts.rows[0]
       const c = cand.rows[0]
-      // Same columns, same order, then the two extra ones.
-      expect(Object.keys(c)).toEqual([...Object.keys(f), 'bin_name', 'other_home_skus'])
+      // Same columns, same order, then the extra ones (brands: NX-0059, mig 00153).
+      expect(Object.keys(c)).toEqual([...Object.keys(f), 'bin_name', 'other_home_skus', 'brand', 'other_home_brands'])
       const { max_qty: fMax, ...fShared } = f
-      const { max_qty: cMax, bin_name: name, other_home_skus: others, ...cShared } = c
+      const {
+        max_qty: cMax, bin_name: name, other_home_skus: others,
+        brand, other_home_brands: otherBrands, ...cShared
+      } = c
       expect(cShared).toEqual(fShared)
       expect(fMax).toBe(6)
       expect(cMax).toBeNull()
       expect(name).toBe(`TST-WALK-H-${w.token}`)
       expect(others).toEqual([])
+      expect(brand).toBeNull()
+      expect(otherBrands).toEqual([])
       expect(c).toMatchObject({ on_hand_at_home: 2, pending_qty: 3, used_slots: 2, pending_slots: 3 })
     })
   })
