@@ -85,4 +85,25 @@ only the floor pallets.
 
 ## FINAL
 
-<!-- written last -->
+| Acceptance | Status | Evidence | Note |
+|---|---|---|---|
+| A1 | claimed | `wie_home_bin_candidate_facts latest definition > reads rack levels (kind SHELF) as well as bins` proven (fails on base, passes on tip) | |
+| A2 | claimed | `homeChoiceRefusal > allows another product's home when all products homed there share this product's brand` proven; other brand, mixed brands, blank brand and missing brands refused (fails closed) | |
+| A3 | claimed | `npm run test:integration -- homeChoicesRackLevels` on dev with 00153 applied: 7/7. A pick-level SHELF under a RACK is returned with the other homes' brands, the RACK is not, and `p_bin_id` narrows the result to one row. Without the migration, the three tests of new behaviour fail | |
+| A4 | claimed | On dev, 00153 applied: `putawayStraightToWalk` live RPCs and at once 26/26, live HTTP 16/16; `homeBinEnforced` 44/44; `locationMix` 13/13 | The candidate-facts column test was updated to name the two new columns and check their values |
+| A5 | not-claimed | Not walked in a browser | The dev web app redeploys only from main. The owner chose to walk on Amadiya after release, with real products, as part of the client-demo scenario re-shoots |
+| A6 | claimed | homeChoicesRackLevels integration: `make_home` onto a same-brand home places the stock and sets the home; onto another or a blank brand's home it is refused with the home rule's words and writes nothing; without `make_home` nothing changes | |
+
+Review fixes, made after the independent review of the whole branch and recorded in brief revision 2:
+- **C1:** two earlier checks still refused a same-brand home before it was saved: `complete-putaway`'s early `wie_home_block`, and the Walk card's scan check. Pinned by `homeBlockAskedEarly > …` and `putaway walk card — a product with no home > scanning the chosen home skips the location check …`.
+- **I1:** candidates are read in pages of 1000. Pinned by `loadHomeBinChoices > reads every page of candidates …`.
+- **M1:** the rollback note in 00153 was corrected.
+
+Deployed to dev: migration 00153 (`npm run migrate:dev`), and the functions complete-putaway, decide-putaway, explain-product-location, home-bin-choices, home-bin-health and receive-stock. The web app was not redeployed.
+
+### Not claimed
+
+- **A browser walk (A5).** It moves to the Amadiya walk after release.
+- **The Walk card's scan check for a chosen home is skipped, not rewritten.** A location the chooser offered that also holds stray stock of another brand (stock without a home there) is refused at Confirm ("… already holds …"), not at the scan. This gap already existed for floor bins.
+- **Two products with no home, of different brands, can still race** to make the same empty location their home. Different product ids do not conflict, and the old order had the same race.
+- **Brand-to-rack slotting rules, product brands and moving homes are tenant data.** They are set in the app after release, not by this change.
