@@ -10,6 +10,7 @@
     { "id": "A2", "check": "homeChoiceRefusal allows a location that is another product's home when every product homed there has the same non-blank brand as this product (the NX-0049 sharing rule); it still refuses, naming the other SKU, when any of them has a different or blank brand." },
     { "id": "A3", "check": "On a database with the migration applied, wie_home_bin_candidate_facts(warehouse, product) returns a row for an active pick-level SHELF under a RACK, judged by the same facts as a BIN, and returns the brands of the other products homed there; called with that shelf's id as p_bin_id it returns that one row.", "manual": "npm run test:integration -- homeChoicesRackLevels on dev (made-up warehouse, rack and products, rolled back)" },
     { "id": "A4", "check": "Existing candidate-facts behaviour is unchanged: the putawayStraightToWalk 'live RPCs' tests pass on dev.", "manual": "npm run test:integration -- putawayStraightToWalk -t \"live RPCs\" on dev" },
+    { "id": "A6", "check": "wie_complete_putaway_many_tx with p_make_home saves the home before the home rule and the location rule run, in the same transaction, so a product can be put away into, and homed at, a location that is home to products of its own non-blank brand that already hold stock there. With p_make_home onto a location that is home to a product of another or a blank brand it is refused with '{BIN} is the home location of {SKU}; choose another location.' and nothing is written. A refused move leaves no home behind. Without p_make_home nothing changes.", "manual": "npm run test:integration -- homeChoicesRackLevels on dev (rolled back)" },
     { "id": "A5", "check": "End to end on dev with made-up data: a product with no home is received and put on the Walk; Give it a home lists an empty pick-level rack location and a rack location already home to a same-brand product; choosing either and completing the stop makes it the product's home; the next receipt of the product is suggested that location.", "manual": "deploy:dev, then a browser walk on dev as Admin, screenshots kept" }
   ],
   "failFirst": [
@@ -51,7 +52,7 @@ only the floor pallets.
   - one added output column, `other_home_brands TEXT[]`, holding the brands of the other products homed at the
     bin, in the same order as `other_home_skus`.
 
-  The column change needs `DROP` then `CREATE`. The migration has one overload, restates the service_role-only
+  It also redefines `wie_complete_putaway_many_tx` (00142 body). The one change is to `p_make_home`. Before the home-rule pass, it refuses a location that is the primary home of another product whose brand differs from this product's or is blank. Otherwise it inserts the home first, so the existing rules see the location as this product's own home. A failed move rolls the home back. The column change needs `DROP` then `CREATE`. The migration has one overload, restates the service_role-only
   grants, and ends with the verify and rollback footer that 00144 has.
 - **`_shared/wie/homeBinHealth.ts`:**
   - `HomeBinCandidateFacts` gains `brand` and `otherHomeBrands`;
@@ -63,7 +64,7 @@ only the floor pallets.
     creates the function and checks its location join, in the style of `__tests__/inventoryMigration.test.ts`;
   - `__tests__/homeChoiceRefusal.sameBrand.test.ts` (fail-first, A2): pure function cases, covering same brand,
     a different brand, a blank brand, and mixed brands;
-  - `__tests__/homeChoicesRackLevels.integration.test.ts` (A3), on dev and rolled back.
+  - `__tests__/homeChoicesRackLevels.integration.test.ts` (A3, A6), on dev and rolled back.
 - No frontend change. `home-bin-choices` and `complete-putaway` already call these functions.
 
 ## Out of scope
