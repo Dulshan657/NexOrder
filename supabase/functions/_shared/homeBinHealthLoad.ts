@@ -134,6 +134,9 @@ export async function loadHomeBinHealth(
  * so a bin with room for exactly the line is not read as full. Throws on any read
  * failure.
  */
+/** Rows per candidate read: the hosted API's default max_rows. */
+const CANDIDATE_PAGE = 1000
+
 async function loadCandidates(
   admin: SupabaseClient,
   warehouseId: number,
@@ -145,10 +148,20 @@ async function loadCandidates(
   const args: Record<string, number | number[]> = { p_warehouse_id: warehouseId, p_product_id: productId }
   if (binId !== undefined) args.p_bin_id = binId
   if (excludeRecIds.length > 0) args.p_exclude_rec_ids = [...excludeRecIds]
-  const { data, error } = await admin.rpc('wie_home_bin_candidate_facts', args)
-  if (error) throw new Error(`home location candidates load failed: ${error.message}`)
+  // NX-0059: every page. Since rack levels are read too, a large racked site
+  // returns more rows than the hosted API's 1000-row cap, which would silently
+  // drop the locations whose codes sort last. The function orders by code, id.
+  const rows: HomeBinCandidateFactsRow[] = []
+  for (let from = 0; ; from += CANDIDATE_PAGE) {
+    const { data, error } = await admin.rpc('wie_home_bin_candidate_facts', args)
+      .range(from, from + CANDIDATE_PAGE - 1)
+    if (error) throw new Error(`home location candidates load failed: ${error.message}`)
+    const page = (data ?? []) as HomeBinCandidateFactsRow[]
+    rows.push(...page)
+    if (page.length < CANDIDATE_PAGE) break
+  }
 
-  const facts = ((data ?? []) as HomeBinCandidateFactsRow[])
+  const facts = rows
     .map((row) => withCapacity(homeBinCandidateFactsFromRow(row, warehouseId), opts))
   return withSlottingRefusals(admin, warehouseId, facts)
 }

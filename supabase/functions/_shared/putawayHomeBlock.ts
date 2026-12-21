@@ -24,6 +24,19 @@ export function isHomeUnavailable(e: unknown): boolean {
 }
 
 /**
+ * NX-0059: whether complete-putaway asks the home rule before it decides. Not
+ * when a home is being made for a product that has none: the home is not saved
+ * yet, so the rule would read a location already home to a same-brand product
+ * as another product's home. That request is judged by the chooser's own rule
+ * (loadHomeChoiceRefusal) and by wie_complete_putaway_many_tx, which saves the
+ * home first and asks the rule again for every line. If no home ends up being
+ * made, the caller asks the rule afterwards.
+ */
+export function homeBlockAskedEarly(o: { makeHome: boolean; existingHomeLocationId: number | null }): boolean {
+  return !(o.makeHome && o.existingHomeLocationId === null)
+}
+
+/**
  * Throw CONFLICT with the refusal text when `toLocationId` is not an allowed
  * place for task `recId`. Fails closed: if the rule cannot be read, or answers
  * with anything other than NULL or a text, nothing is placed and the floor is

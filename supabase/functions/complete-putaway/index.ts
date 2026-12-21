@@ -65,7 +65,7 @@ import { checkRateLimit } from '../_shared/rateLimit.ts'
 import { checkPutawayScan } from '../_shared/putawayScanCheck.ts'
 import { normalizeScan } from '../_shared/scanNormalize.ts'
 import { requireModule } from '../_shared/modules.ts'
-import { refuseIfHomeBlocked } from '../_shared/putawayHomeBlock.ts'
+import { homeBlockAskedEarly, refuseIfHomeBlocked } from '../_shared/putawayHomeBlock.ts'
 import { loadHomeChoiceRefusal } from '../_shared/homeBinHealthLoad.ts'
 import { loadIgnoreCapacity } from '../_shared/putawaySettings.ts'
 import {
@@ -259,7 +259,21 @@ serve(async (req: Request) => {
     // and is not first sent to say why it went to a different bin. Nothing lifts
     // it. The oldest task stands for the pool: they are one product in one
     // warehouse, and wie_complete_putaway_many_tx re-checks every line anyway.
-    await refuseIfHomeBlocked(admin, ordered[0].id, actualId)
+    // NX-0059: except when a home is being made for a product with none; see
+    // homeBlockAskedEarly. Then it is asked below if no home is made after all.
+    let existingHomeLocationId: number | null = null
+    if (make_home) {
+      const { data: homeRow, error: homeErr } = await admin.from('product_home_bins')
+        .select('bin_id').eq('product_id', productId).eq('warehouse_id', warehouseId)
+        .eq('purpose', 'primary').maybeSingle()
+      if (homeErr) {
+        console.error('[complete-putaway] home read failed', homeErr)
+        throw new EdgeFunctionError('INTERNAL', 'Could not check that location, try again.')
+      }
+      existingHomeLocationId = (homeRow as any)?.bin_id ?? null
+    }
+    const askedEarly = homeBlockAskedEarly({ makeHome: make_home === true, existingHomeLocationId })
+    if (askedEarly) await refuseIfHomeBlocked(admin, ordered[0].id, actualId)
 
     // ── Pool and decide (NX-0006) ────────────────────────────────────────────
     const pooled = allocateAcrossTasks(
@@ -270,14 +284,6 @@ serve(async (req: Request) => {
       placedQty,
     )
     if (pooled.ok === false) throw new EdgeFunctionError(pooled.code, pooled.message)
-
-    let existingHomeLocationId: number | null = null
-    if (make_home) {
-      const { data: homeRow } = await admin.from('product_home_bins')
-        .select('bin_id').eq('product_id', productId).eq('warehouse_id', warehouseId)
-        .eq('purpose', 'primary').maybeSingle()
-      existingHomeLocationId = (homeRow as any)?.bin_id ?? null
-    }
 
     const placedById = new Map(pooled.allocations.map((a) => [a.id, a.quantity]))
     let homeDecisionMade = false
@@ -307,6 +313,8 @@ serve(async (req: Request) => {
       setHome = setHome || decision.setHome
       anyElsewhere = anyElsewhere || decision.status === 'overridden'
     }
+
+    if (!askedEarly && !setHome) await refuseIfHomeBlocked(admin, ordered[0].id, actualId)
 
     // ── A home must be a bin a home can be (NX-0033, C6) ─────────────────────
     // The chooser only lists such bins, but a request is not obliged to come from

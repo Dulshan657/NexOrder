@@ -291,6 +291,8 @@ const candidate = (o: Partial<HomeBinCandidateFacts> = {}): HomeBinCandidateFact
   ...healthy({ sku: 'TST-WALK-100', binCode: 'TST-WALK-B1' }),
   binName: null,
   otherHomeSkus: [],
+  brand: null,
+  otherHomeBrands: [],
   ...o,
 })
 
@@ -329,6 +331,8 @@ describe('homeBinCandidateFactsFromRow', () => {
       ...homeBinFactsFromRow(row(), 7),
       binName: 'Bay one',
       otherHomeSkus: ['TST-WALK-900'],
+      brand: null,
+      otherHomeBrands: [],
     })
   })
 
@@ -336,6 +340,12 @@ describe('homeBinCandidateFactsFromRow', () => {
     const facts = homeBinCandidateFactsFromRow(row({ bin_name: null, other_home_skus: null }), 7)
     expect(facts.binName).toBeNull()
     expect(facts.otherHomeSkus).toEqual([])
+  })
+
+  it('maps this product\'s brand and the other homes\' brands (NX-0059)', () => {
+    const facts = homeBinCandidateFactsFromRow(row({ brand: 'Brand A', other_home_brands: ['Brand A'] }), 7)
+    expect(facts.brand).toBe('Brand A')
+    expect(facts.otherHomeBrands).toEqual(['Brand A'])
   })
 })
 

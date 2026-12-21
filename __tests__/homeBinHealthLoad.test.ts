@@ -77,13 +77,24 @@ function makeAdmin(o: StubOpts) {
     }
     return b
   }
-  const rpc = async (name: string, args: Record<string, unknown> = {}) => {
+  const ranges: Array<[number, number]> = []
+  // A PostgREST builder: thenable, and .range(from, to) pages the rows as the
+  // hosted API does (inclusive bounds).
+  const rpc = (name: string, args: Record<string, unknown> = {}) => {
     reads.push(`rpc:${name}`)
     rpcCalls.push({ name, args })
-    if (o.factsError) return { data: null, error: { message: o.factsError } }
-    return { data: (name === 'wie_home_bin_candidate_facts' ? o.candidates : o.facts) ?? [], error: null }
+    let window: [number, number] | null = null
+    const all = (name === 'wie_home_bin_candidate_facts' ? o.candidates : o.facts) ?? []
+    const b = {
+      range: (from: number, to: number) => { window = [from, to]; ranges.push(window); return b },
+      then: (res: (v: { data: unknown; error: { message: string } | null }) => unknown) =>
+        Promise.resolve(o.factsError
+          ? { data: null, error: { message: o.factsError } }
+          : { data: window ? all.slice(window[0], window[1] + 1) : all, error: null }).then(res),
+    }
+    return b
   }
-  return { admin: { from, rpc } as never, reads, rpcCalls }
+  return { admin: { from, rpc } as never, reads, rpcCalls, ranges }
 }
 
 describe('loadHomeBinHealth', () => {
@@ -193,6 +204,15 @@ describe('loadHomeBinChoices', () => {
     const none = makeAdmin({ candidates: [candidateRow()] })
     await loadHomeBinChoices(none.admin, 7, 1, [])
     expect(none.rpcCalls[0].args).toEqual({ p_warehouse_id: 7, p_product_id: 1 })
+  })
+
+  it('reads every page of candidates, so a large racked site is not cut at 1000 rows (NX-0059)', async () => {
+    const many = Array.from({ length: 1005 }, (_, i) =>
+      candidateRow({ bin_id: 10000 + i, bin_code: `TST-PAGE-${String(i).padStart(4, '0')}` }))
+    const { admin, ranges } = makeAdmin({ candidates: many })
+    const choices = await loadHomeBinChoices(admin, 7, 1)
+    expect(choices).toHaveLength(1005)
+    expect(ranges).toEqual([[0, 999], [1000, 1999]])
   })
 
   it('returns the bins that qualify, by code, and drops the rest', async () => {
